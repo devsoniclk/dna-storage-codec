@@ -1,0 +1,208 @@
+"""End-to-end molecular DNA storage codec orchestrating fountain and Reed-Solomon layers."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+
+from pydantic import BaseModel, Field
+
+from dna_storage_codec.biochemical import (
+    DEFAULT_FWD_PRIMER,
+    DEFAULT_REV_PRIMER,
+    validate_oligo_constraints,
+)
+from dna_storage_codec.fountain import FountainDecoder, FountainEncoder
+from dna_storage_codec.oligo import Oligo, assemble_oligo, disassemble_oligo
+
+
+class CodecMetadata(BaseModel):
+    """Archival metadata tracking encoding efficiency and physical oligo metrics."""
+
+    original_size_bytes: int
+    sha256_checksum: str
+    total_chunks: int
+    chunk_size: int
+    rs_nsym: int
+    oligo_count: int
+    screening_efficiency: float = Field(
+        description="Percentage of candidate droplets that satisfied biochemical constraints"
+    )
+    average_gc_percent: float
+
+
+@dataclass
+class EncodedPool:
+    """Encapsulates generated oligonucleotides and corresponding archival metadata."""
+
+    oligos: list[Oligo]
+    metadata: CodecMetadata
+
+    def __iter__(self):
+        """Enable tuple-unpacking (oligos, metadata = codec.encode(...))."""
+        return iter((self.oligos, self.metadata))
+
+    def to_fasta(self) -> str:
+        """Export oligo pool to FASTA format."""
+        lines = []
+        for idx, oligo in enumerate(self.oligos):
+            lines.append(f">oligo_{idx:05d}_seed_{oligo.seed}_K_{oligo.total_chunks}")
+            lines.append(oligo.sequence)
+        return "\n".join(lines)
+
+
+class DNAStorageCodec:
+    """End-to-end molecular DNA archival storage encoder and decoder."""
+
+    def __init__(
+        self,
+        chunk_size: int = 32,
+        rs_nsym: int = 4,
+        max_homopolymer: int = 3,
+        min_gc: float = 40.0,
+        max_gc: float = 60.0,
+        check_hairpins: bool = True,
+        min_stem: int = 6,
+        max_loop: int = 8,
+        fwd_primer: str = DEFAULT_FWD_PRIMER,
+        rev_primer: str = DEFAULT_REV_PRIMER,
+    ) -> None:
+        self.chunk_size = chunk_size
+        self.rs_nsym = rs_nsym
+        self.max_homopolymer = max_homopolymer
+        self.min_gc = min_gc
+        self.max_gc = max_gc
+        self.check_hairpins = check_hairpins
+        self.min_stem = min_stem
+        self.max_loop = max_loop
+        self.fwd_primer = fwd_primer
+        self.rev_primer = rev_primer
+
+    def encode(
+        self,
+        data: bytes,
+        redundancy: float = 1.30,
+        start_seed: int = 1,
+    ) -> EncodedPool:
+        """Encode binary data into a biochemically-compliant pool of oligonucleotides."""
+        data_len = len(data)
+        checksum = hashlib.sha256(data).hexdigest()
+
+        # Frame data with 4-byte big-endian length prefix
+        framed_data = data_len.to_bytes(4, byteorder="big") + data
+
+        # Partition into chunks of chunk_size
+        chunks: list[bytes] = []
+        offset = 0
+        while offset < len(framed_data):
+            chunk = framed_data[offset : offset + self.chunk_size]
+            if len(chunk) < self.chunk_size:
+                # Zero-pad final chunk
+                chunk = chunk + b"\x00" * (self.chunk_size - len(chunk))
+            chunks.append(chunk)
+            offset += self.chunk_size
+
+        K = len(chunks)
+        target_oligos = max(K, math.ceil(K * redundancy))
+
+        encoder = FountainEncoder(chunks)
+        oligos: list[Oligo] = []
+        tested_seeds = 0
+        current_seed = start_seed
+
+        total_gc = 0.0
+        verification_decoder = FountainDecoder(K=K, chunk_size=self.chunk_size)
+
+        # Screen droplets against biochemical constraints and ensure pool completeness
+        while len(oligos) < target_oligos or not verification_decoder.is_complete:
+            tested_seeds += 1
+            droplet = encoder.generate_droplet(current_seed)
+            current_seed += 1
+
+            candidate_oligo = assemble_oligo(
+                droplet,
+                rs_nsym=self.rs_nsym,
+                fwd_primer=self.fwd_primer,
+                rev_primer=self.rev_primer,
+            )
+
+            # Audit biochemical constraints
+            audit = validate_oligo_constraints(
+                candidate_oligo.sequence,
+                max_homopolymer=self.max_homopolymer,
+                min_gc=self.min_gc,
+                max_gc=self.max_gc,
+                check_hairpins=self.check_hairpins,
+                min_stem=self.min_stem,
+                max_loop=self.max_loop,
+            )
+
+            if audit.is_valid:
+                oligos.append(candidate_oligo)
+                verification_decoder.add_droplet(droplet)
+                total_gc += audit.gc_percent
+                if len(oligos) >= target_oligos and verification_decoder.is_complete:
+                    break
+
+        screening_efficiency = (
+            (len(oligos) / tested_seeds) * 100.0 if tested_seeds > 0 else 0.0
+        )
+        avg_gc = total_gc / len(oligos) if oligos else 0.0
+
+        metadata = CodecMetadata(
+            original_size_bytes=data_len,
+            sha256_checksum=checksum,
+            total_chunks=K,
+            chunk_size=self.chunk_size,
+            rs_nsym=self.rs_nsym,
+            oligo_count=len(oligos),
+            screening_efficiency=screening_efficiency,
+            average_gc_percent=avg_gc,
+        )
+
+        return EncodedPool(oligos=oligos, metadata=metadata)
+
+    def decode(
+        self,
+        reads: list[str],
+        total_chunks: int | None = None,
+    ) -> bytes:
+        """Decode a list of sequenced DNA reads back into the original binary data."""
+        decoder: FountainDecoder | None = None
+
+        if total_chunks is not None:
+            decoder = FountainDecoder(K=total_chunks, chunk_size=self.chunk_size)
+
+        for read in reads:
+            droplet = disassemble_oligo(
+                read,
+                chunk_size=self.chunk_size,
+                rs_nsym=self.rs_nsym,
+                fwd_primer=self.fwd_primer,
+                rev_primer=self.rev_primer,
+            )
+            if droplet is not None:
+                if decoder is None:
+                    k_val = droplet.total_chunks if droplet.total_chunks > 0 else max(1, len(reads) // 2)
+                    decoder = FountainDecoder(K=k_val, chunk_size=self.chunk_size)
+                decoder.add_droplet(droplet)
+                if decoder.is_complete:
+                    break
+
+        if decoder is None or not decoder.is_complete:
+            recovered = len(decoder.resolved_chunks) if decoder else 0
+            k_val_str = str(decoder.K) if decoder else (str(total_chunks) if total_chunks else "unknown")
+            raise ValueError(
+                f"Decoding failed: recovered {recovered}/{k_val_str} chunks. "
+                "More sequenced reads needed."
+            )
+
+        raw_reconstructed = decoder.reconstruct()
+        if len(raw_reconstructed) < 4:
+            raise ValueError("Reconstructed payload is too short to contain length framing")
+
+        original_size = int.from_bytes(raw_reconstructed[:4], byteorder="big")
+        payload = raw_reconstructed[4 : 4 + original_size]
+
+        return payload

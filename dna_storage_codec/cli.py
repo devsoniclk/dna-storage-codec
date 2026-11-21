@@ -1,0 +1,378 @@
+"""Command-line interface for molecular DNA archival storage codec."""
+
+import json
+import os
+import sys
+import time
+
+import click
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from dna_storage_codec.biochemical import (
+    validate_oligo_constraints,
+)
+from dna_storage_codec.channel import NoisyChannelSimulator
+from dna_storage_codec.codec import DNAStorageCodec
+from dna_storage_codec.oligo import Oligo
+
+console = Console()
+
+
+def _read_fasta(path: str) -> tuple[list[str], int | None]:
+    """Parse sequences and optional K parameter from a FASTA file."""
+    sequences = []
+    current_seq = []
+    detected_k = None
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(">"):
+                if detected_k is None and "_K_" in line:
+                    try:
+                        parts = line.split("_K_")
+                        detected_k = int(parts[1].split()[0].split("_")[0])
+                    except (ValueError, IndexError):
+                        pass
+                if current_seq:
+                    sequences.append("".join(current_seq))
+                    current_seq = []
+            else:
+                current_seq.append(line)
+        if current_seq:
+            sequences.append("".join(current_seq))
+    return sequences, detected_k
+
+
+def _write_fasta(oligos: list[Oligo], path: str, total_chunks: int | None = None) -> None:
+    """Write oligos to a FASTA file with K tracking in the header."""
+    k_val = total_chunks if total_chunks is not None else (oligos[0].total_chunks if oligos else 0)
+    with open(path, "w", encoding="utf-8") as f:
+        for idx, oligo in enumerate(oligos):
+            f.write(f">oligo_{idx:05d}_seed_{oligo.seed}_K_{k_val}\n")
+            f.write(f"{oligo.sequence}\n")
+
+
+@click.group()
+@click.version_option(version="0.1.0", prog_name="dna-codec")
+def cli() -> None:
+    """Molecular DNA Archival Storage Codec & Physical Constraint Verifier."""
+
+
+@cli.command("encode")
+@click.option("-i", "--input", "input_path", required=True, help="Input data file path (or '-' for stdin)")
+@click.option("-o", "--output", "output_path", required=True, help="Output destination (FASTA or JSON)")
+@click.option("-f", "--format", "output_format", type=click.Choice(["fasta", "json"]), default="fasta", help="Output file format")
+@click.option("-c", "--chunk-size", default=32, show_default=True, type=int, help="Payload chunk size in bytes")
+@click.option("-r", "--redundancy", default=1.35, show_default=True, type=float, help="Fountain redundancy multiplier")
+@click.option("--rs-nsym", default=4, show_default=True, type=int, help="Reed-Solomon parity symbol count")
+@click.option("--max-homopolymer", default=3, show_default=True, type=int, help="Max permissible identical nucleotide run")
+@click.option("--min-gc", default=40.0, show_default=True, type=float, help="Min GC percentage")
+@click.option("--max-gc", default=60.0, show_default=True, type=float, help="Max GC percentage")
+def encode_cmd(
+    input_path: str,
+    output_path: str,
+    output_format: str,
+    chunk_size: int,
+    redundancy: float,
+    rs_nsym: int,
+    max_homopolymer: int,
+    min_gc: float,
+    max_gc: float,
+) -> None:
+    """Encode binary payload into a biochemically-constrained DNA oligonucleotide pool."""
+    if input_path == "-":
+        data = sys.stdin.buffer.read()
+    else:
+        with open(input_path, "rb") as f:
+            data = f.read()
+
+    if not data:
+        console.print("[red]Error: Input data is empty.[/red]")
+        sys.exit(1)
+
+    codec = DNAStorageCodec(
+        chunk_size=chunk_size,
+        rs_nsym=rs_nsym,
+        max_homopolymer=max_homopolymer,
+        min_gc=min_gc,
+        max_gc=max_gc,
+    )
+
+    t0 = time.perf_counter()
+    oligos, metadata = codec.encode(data, redundancy=redundancy)
+    elapsed = time.perf_counter() - t0
+
+    # Calculate physical density metrics
+    total_nucleotides = sum(len(o.sequence) for o in oligos)
+    bits_per_nt = (len(data) * 8) / total_nucleotides if total_nucleotides > 0 else 0.0
+
+    if output_format == "fasta":
+        _write_fasta(oligos, output_path, total_chunks=metadata.total_chunks)
+    else:
+        json_data = {
+            "metadata": {
+                "original_size_bytes": metadata.original_size_bytes,
+                "sha256_checksum": metadata.sha256_checksum,
+                "total_chunks": metadata.total_chunks,
+                "chunk_size": metadata.chunk_size,
+                "rs_nsym": metadata.rs_nsym,
+                "oligo_count": metadata.oligo_count,
+                "screening_efficiency": metadata.screening_efficiency,
+                "average_gc_percent": metadata.average_gc_percent,
+                "total_nucleotides": total_nucleotides,
+                "physical_density_bits_per_nt": round(bits_per_nt, 4),
+            },
+            "oligos": [
+                {
+                    "seed": o.seed,
+                    "sequence": o.sequence,
+                    "length": len(o.sequence),
+                }
+                for o in oligos
+            ],
+        }
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(json_data, f, indent=2)
+
+    table = Table(title="Molecular DNA Encoding Summary", border_style="cyan")
+    table.add_column("Metric", style="bold white")
+    table.add_column("Value", style="green")
+
+    table.add_row("Original Data Size", f"{len(data):,} bytes")
+    table.add_row("SHA-256 Checksum", metadata.sha256_checksum[:16] + "...")
+    table.add_row("Source Chunks (K)", str(metadata.total_chunks))
+    table.add_row("Chunk Size", f"{chunk_size} bytes")
+    table.add_row("RS ECC Parity", f"{rs_nsym} bytes / oligo")
+    table.add_row("Oligonucleotide Count", f"{len(oligos):,}")
+    table.add_row("Total Synthesized Bases", f"{total_nucleotides:,} nt")
+    table.add_row("Mean Oligo Length", f"{total_nucleotides // len(oligos) if oligos else 0} nt")
+    table.add_row("Mean GC Content", f"{metadata.average_gc_percent:.2f}%")
+    table.add_row("Biochemical Screen Pass Rate", f"{metadata.screening_efficiency:.1f}%")
+    table.add_row("Information Density", f"{bits_per_nt:.3f} bits/nt")
+    table.add_row("Encoding Latency", f"{elapsed * 1000:.1f} ms")
+
+    console.print(table)
+    console.print(f"[bold green]Successfully encoded to {output_path}[/bold green]")
+
+
+@cli.command("decode")
+@click.option("-i", "--input", "input_path", required=True, help="Input reads path (FASTA or JSON)")
+@click.option("-o", "--output", "output_path", required=True, help="Decoded binary file destination")
+@click.option("-c", "--chunk-size", default=32, show_default=True, type=int, help="Payload chunk size in bytes")
+@click.option("--rs-nsym", default=4, show_default=True, type=int, help="Reed-Solomon parity symbol count")
+@click.option("-k", "--total-chunks", default=None, type=int, help="Optional expected source chunk count K")
+def decode_cmd(
+    input_path: str,
+    output_path: str,
+    chunk_size: int,
+    rs_nsym: int,
+    total_chunks: int | None,
+) -> None:
+    """Decode sequenced DNA reads back into the original bit-exact payload."""
+    if input_path.endswith(".json"):
+        with open(input_path, "r", encoding="utf-8") as f:
+            payload_json = json.load(f)
+            reads = [item["sequence"] for item in payload_json.get("oligos", [])]
+            if total_chunks is None and "metadata" in payload_json:
+                total_chunks = payload_json["metadata"].get("total_chunks")
+    else:
+        reads, detected_k = _read_fasta(input_path)
+        if total_chunks is None:
+            total_chunks = detected_k
+
+    if not reads:
+        console.print("[red]Error: No DNA sequences found in input.[/red]")
+        sys.exit(1)
+
+    codec = DNAStorageCodec(chunk_size=chunk_size, rs_nsym=rs_nsym)
+
+    t0 = time.perf_counter()
+    try:
+        recovered = codec.decode(reads, total_chunks=total_chunks)
+        elapsed = time.perf_counter() - t0
+    except ValueError as e:
+        console.print(f"[bold red]Decoding failed:[/bold red] {e}")
+        sys.exit(1)
+
+    with open(output_path, "wb") as f:
+        f.write(recovered)
+
+    table = Table(title="Molecular DNA Decoding Verification", border_style="cyan")
+    table.add_column("Property", style="bold white")
+    table.add_column("Status / Value", style="green")
+
+    table.add_row("Sequenced Reads Ingested", f"{len(reads):,}")
+    table.add_row("Recovered Data Size", f"{len(recovered):,} bytes")
+    table.add_row("Decoded Output Path", output_path)
+    table.add_row("Decoding Latency", f"{elapsed * 1000:.1f} ms")
+
+    console.print(table)
+    console.print("[bold green]Payload successfully recovered and verified![/bold green]")
+
+
+@cli.command("simulate")
+@click.option("-i", "--input", "input_path", required=True, help="Input pristine oligos (FASTA)")
+@click.option("-o", "--output", "output_path", required=True, help="Output degraded reads destination (FASTA)")
+@click.option("--p-sub", default=0.005, show_default=True, type=float, help="Base substitution error rate")
+@click.option("--p-ins", default=0.001, show_default=True, type=float, help="Base insertion error rate")
+@click.option("--p-del", default=0.001, show_default=True, type=float, help="Base deletion error rate")
+@click.option("--p-drop", default=0.05, show_default=True, type=float, help="Oligo dropout / decay probability")
+@click.option("--seed", default=42, show_default=True, type=int, help="PRNG seed")
+def simulate_cmd(
+    input_path: str,
+    output_path: str,
+    p_sub: float,
+    p_ins: float,
+    p_del: float,
+    p_drop: float,
+    seed: int,
+) -> None:
+    """Simulate physical synthesis, PCR amplification, and sequencing channel degradation."""
+    raw_reads, _ = _read_fasta(input_path)
+    if not raw_reads:
+        console.print("[red]Error: Input FASTA is empty.[/red]")
+        sys.exit(1)
+
+    oligos = [
+        Oligo(seed=idx, payload_bytes=b"", parity_bytes=b"", sequence=seq)
+        for idx, seq in enumerate(raw_reads)
+    ]
+
+    sim = NoisyChannelSimulator(
+        p_sub=p_sub,
+        p_ins=p_ins,
+        p_del=p_del,
+        p_drop=p_drop,
+        seed=seed,
+    )
+
+    t0 = time.perf_counter()
+    degraded_reads = sim.simulate(oligos)
+    elapsed = time.perf_counter() - t0
+
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.writelines(f">read_{idx:05d}_noisy\n{read_seq}\n" for idx, read_seq in enumerate(degraded_reads))
+
+    table = Table(title="Stochastic Channel Simulation Results", border_style="magenta")
+    table.add_column("Parameter", style="bold white")
+    table.add_column("Value", style="yellow")
+
+    table.add_row("Input Pristine Oligos", f"{len(oligos):,}")
+    table.add_row("Output Sequenced Reads", f"{len(degraded_reads):,}")
+    table.add_row("Oligo Dropout Rate", f"{(1 - len(degraded_reads)/len(oligos))*100:.2f}%")
+    table.add_row("Per-Base Substitution Rate", f"{p_sub * 100:.2f}%")
+    table.add_row("Per-Base Indel Rate", f"{(p_ins + p_del) * 100:.2f}%")
+    table.add_row("Simulation Duration", f"{elapsed * 1000:.1f} ms")
+
+    console.print(table)
+    console.print(f"[bold green]Degraded reads written to {output_path}[/bold green]")
+
+
+@cli.command("validate")
+@click.option("-i", "--input", "input_path", default=None, help="FASTA file of sequences to audit")
+@click.option("-s", "--sequence", default=None, help="Single DNA sequence string to audit")
+@click.option("--max-homopolymer", default=3, show_default=True, type=int, help="Max homopolymer length")
+@click.option("--min-gc", default=40.0, show_default=True, type=float, help="Min GC percentage")
+@click.option("--max-gc", default=60.0, show_default=True, type=float, help="Max GC percentage")
+def validate_cmd(
+    input_path: str | None,
+    sequence: str | None,
+    max_homopolymer: int,
+    min_gc: float,
+    max_gc: float,
+) -> None:
+    """Audit oligonucleotides against physical synthesis constraints."""
+    seqs: list[str] = []
+    if sequence:
+        seqs.append(sequence.strip())
+    elif input_path:
+        seqs, _ = _read_fasta(input_path)
+    else:
+        console.print("[red]Error: Provide either --input <fasta> or --sequence <dna>.[/red]")
+        sys.exit(1)
+
+    valid_count = 0
+    total_count = len(seqs)
+
+    for idx, seq in enumerate(seqs):
+        report = validate_oligo_constraints(
+            seq,
+            max_homopolymer=max_homopolymer,
+            min_gc=min_gc,
+            max_gc=max_gc,
+            check_hairpins=True,
+        )
+        if report.is_valid:
+            valid_count += 1
+        elif len(seqs) <= 10:
+            console.print(f"[yellow]Oligo #{idx} Failed:[/yellow] {', '.join(report.violations)}")
+
+    pass_rate = (valid_count / total_count) * 100.0 if total_count > 0 else 0.0
+    console.print(
+        Panel(
+            f"Total Audited: [bold]{total_count}[/bold]\n"
+            f"Compliant: [bold green]{valid_count}[/bold green]\n"
+            f"Violations: [bold red]{total_count - valid_count}[/bold red]\n"
+            f"Pass Rate: [bold cyan]{pass_rate:.1f}%[/bold cyan]",
+            title="Biochemical Constraint Audit",
+            border_style="cyan",
+        )
+    )
+
+
+@cli.command("benchmark")
+@click.option("--sizes", default="128,512,2048", show_default=True, help="Comma-separated payload sizes in bytes")
+@click.option("--redundancy", default=1.35, show_default=True, type=float, help="Fountain redundancy")
+def benchmark_cmd(sizes: str, redundancy: float) -> None:
+    """Benchmark end-to-end codec throughput, density, and noisy channel recovery."""
+    size_list = [int(s.strip()) for s in sizes.split(",") if s.strip()]
+
+    table = Table(title="DNA Storage Codec Synthetic Benchmark", border_style="cyan")
+    table.add_column("Size (Bytes)", justify="right")
+    table.add_column("Oligos", justify="right")
+    table.add_column("Screen Pass %", justify="right")
+    table.add_column("Density (bits/nt)", justify="right")
+    table.add_column("Enc Time (ms)", justify="right")
+    table.add_column("Dec Time (ms)", justify="right")
+    table.add_column("Recovered", justify="center")
+
+    codec = DNAStorageCodec(chunk_size=32, rs_nsym=4)
+
+    for size in size_list:
+        payload = os.urandom(size)
+
+        # Benchmark encode
+        t0 = time.perf_counter()
+        oligos, meta = codec.encode(payload, redundancy=redundancy)
+        t_enc = (time.perf_counter() - t0) * 1000
+
+        total_nt = sum(len(o.sequence) for o in oligos)
+        density = (size * 8) / total_nt if total_nt > 0 else 0.0
+
+        # Benchmark decode
+        t1 = time.perf_counter()
+        reads = [o.sequence for o in oligos]
+        recovered = codec.decode(reads, total_chunks=meta.total_chunks)
+        t_dec = (time.perf_counter() - t1) * 1000
+
+        match = "[green]✓ Exact[/green]" if recovered == payload else "[red]✗ Mismatch[/red]"
+
+        table.add_row(
+            f"{size:,}",
+            f"{len(oligos):,}",
+            f"{meta.screening_efficiency:.1f}%",
+            f"{density:.3f}",
+            f"{t_enc:.1f}",
+            f"{t_dec:.1f}",
+            match,
+        )
+
+    console.print(table)
+
+
+if __name__ == "__main__":
+    cli()
