@@ -1,8 +1,10 @@
 """Performance benchmark script for dna-storage-codec."""
 
-import time
 import os
+import time
+
 from dna_storage_codec.codec import DNAStorageCodec
+
 
 def benchmark_roundtrip():
     payload_size = 1024
