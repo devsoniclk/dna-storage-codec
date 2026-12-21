@@ -1,5 +1,6 @@
 """Command-line interface for molecular DNA archival storage codec."""
 
+import hashlib
 import json
 import os
 import sys
@@ -162,23 +163,36 @@ def encode_cmd(
 @cli.command("decode")
 @click.option("-i", "--input", "input_path", required=True, help="Input reads path (FASTA or JSON)")
 @click.option("-o", "--output", "output_path", required=True, help="Decoded binary file destination")
-@click.option("-c", "--chunk-size", default=32, show_default=True, type=int, help="Payload chunk size in bytes")
-@click.option("--rs-nsym", default=4, show_default=True, type=int, help="Reed-Solomon parity symbol count")
+@click.option(
+    "-c", "--chunk-size", default=None, type=int,
+    help="Payload chunk size in bytes  [default: from JSON metadata, else 32]",
+)
+@click.option(
+    "--rs-nsym", default=None, type=int,
+    help="Reed-Solomon parity symbol count  [default: from JSON metadata, else 4]",
+)
 @click.option("-k", "--total-chunks", default=None, type=int, help="Optional expected source chunk count K")
 def decode_cmd(
     input_path: str,
     output_path: str,
-    chunk_size: int,
-    rs_nsym: int,
+    chunk_size: int | None,
+    rs_nsym: int | None,
     total_chunks: int | None,
 ) -> None:
     """Decode sequenced DNA reads back into the original bit-exact payload."""
+    expected_sha256: str | None = None
     if input_path.endswith(".json"):
         with open(input_path, "r", encoding="utf-8") as f:
             payload_json = json.load(f)
             reads = [item["sequence"] for item in payload_json.get("oligos", [])]
-            if total_chunks is None and "metadata" in payload_json:
-                total_chunks = payload_json["metadata"].get("total_chunks")
+            meta = payload_json.get("metadata", {})
+            if total_chunks is None:
+                total_chunks = meta.get("total_chunks")
+            if chunk_size is None:
+                chunk_size = meta.get("chunk_size")
+            if rs_nsym is None:
+                rs_nsym = meta.get("rs_nsym")
+            expected_sha256 = meta.get("sha256_checksum")
     else:
         reads, detected_k = _read_fasta(input_path)
         if total_chunks is None:
@@ -188,6 +202,10 @@ def decode_cmd(
         console.print("[red]Error: No DNA sequences found in input.[/red]")
         sys.exit(1)
 
+    if chunk_size is None:
+        chunk_size = 32
+    if rs_nsym is None:
+        rs_nsym = 4
     codec = DNAStorageCodec(chunk_size=chunk_size, rs_nsym=rs_nsym)
 
     t0 = time.perf_counter()
@@ -197,6 +215,16 @@ def decode_cmd(
     except ValueError as e:
         console.print(f"[bold red]Decoding failed:[/bold red] {e}")
         sys.exit(1)
+
+    if expected_sha256 is not None:
+        actual_sha256 = hashlib.sha256(recovered).hexdigest()
+        if actual_sha256 != expected_sha256:
+            console.print(
+                "[bold red]Decoding failed:[/bold red] SHA-256 checksum mismatch "
+                f"(expected {expected_sha256[:16]}..., got {actual_sha256[:16]}...). "
+                "Output not written."
+            )
+            sys.exit(1)
 
     with open(output_path, "wb") as f:
         f.write(recovered)
@@ -209,9 +237,16 @@ def decode_cmd(
     table.add_row("Recovered Data Size", f"{len(recovered):,} bytes")
     table.add_row("Decoded Output Path", output_path)
     table.add_row("Decoding Latency", f"{elapsed * 1000:.1f} ms")
+    table.add_row(
+        "SHA-256 Checksum",
+        "matches encoding metadata" if expected_sha256 else "not available (FASTA input)",
+    )
 
     console.print(table)
-    console.print("[bold green]Payload successfully recovered and verified![/bold green]")
+    if expected_sha256:
+        console.print("[bold green]Payload successfully recovered and verified![/bold green]")
+    else:
+        console.print("[bold green]Payload successfully recovered.[/bold green]")
 
 
 @cli.command("simulate")
