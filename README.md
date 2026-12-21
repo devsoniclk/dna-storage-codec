@@ -107,11 +107,12 @@ print("Decoding successful! Exact payload recovered.")
 The package provides a command-line interface `dna-codec`:
 
 ```bash
-# Encode a file into FASTA format
-dna-codec encode -i document.pdf -o pool.fasta --redundancy 1.4 --chunk-size 32
+# Encode a file into FASTA format (redundancy must cover the reads the channel
+# below destroys through dropout and indels, roughly 40 to 50 percent here)
+dna-codec encode -i document.pdf -o pool.fasta --redundancy 2.5 --chunk-size 32
 
 # Simulate noisy physical channel (substitution errors, dropouts)
-dna-codec simulate -i pool.fasta -o sequenced_reads.fasta --error-rate 0.005 --dropout 0.15
+dna-codec simulate -i pool.fasta -o sequenced_reads.fasta --p-sub 0.005 --p-drop 0.15
 
 # Audit and validate biochemical constraints on a FASTA file
 dna-codec validate -i pool.fasta
