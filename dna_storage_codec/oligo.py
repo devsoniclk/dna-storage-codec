@@ -105,6 +105,12 @@ def disassemble_oligo(
     if len(internal_dna) < expected_nt:
         return None
     internal_dna = internal_dna[:expected_nt]
+    if fwd_idx != -1 and rev_idx != -1 and end_idx - start_idx != expected_nt:
+        # Both primers matched but the payload between them has the wrong length,
+        # so the read carries an insertion or deletion. Every base after it is
+        # shifted, and Reed-Solomon would sometimes "correct" the shifted bytes into
+        # a wrong but valid codeword that silently corrupts the fountain decode.
+        return None
 
     try:
         raw_bytes = dna_to_bytes(internal_dna)
