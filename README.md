@@ -125,6 +125,8 @@ dna-codec decode -i sequenced_reads.fasta -o recovered_document.pdf
 dna-codec benchmark --sizes 128,512,2048 --redundancy 1.4
 ```
 
+By default `validate` exits with status 0 and only reports violations. Add `--strict` to exit with status 1 when any sequence fails a constraint, for example to gate a pool in a script or CI job before ordering synthesis.
+
 ---
 
 ## 6. Competitive Comparison
