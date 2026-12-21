@@ -106,8 +106,14 @@ class DNAStorageCodec:
         data: bytes,
         redundancy: float = 1.30,
         start_seed: int = 1,
+        max_consecutive_rejections: int = 10_000,
     ) -> EncodedPool:
-        """Encode binary data into a biochemically-compliant pool of oligonucleotides."""
+        """Encode binary data into a biochemically-compliant pool of oligonucleotides.
+
+        Raises ``ValueError`` if ``max_consecutive_rejections`` candidate droplets in a
+        row fail the biochemical screen, which means the constraints (together with
+        the primers) are effectively unsatisfiable and encoding would never finish.
+        """
         data_len = len(data)
         checksum = hashlib.sha256(data).hexdigest()
 
@@ -131,6 +137,7 @@ class DNAStorageCodec:
         encoder = FountainEncoder(chunks)
         oligos: list[Oligo] = []
         tested_seeds = 0
+        consecutive_rejections = 0
         current_seed = start_seed
 
         total_gc = 0.0
@@ -161,11 +168,21 @@ class DNAStorageCodec:
             )
 
             if audit.is_valid:
+                consecutive_rejections = 0
                 oligos.append(candidate_oligo)
                 verification_decoder.add_droplet(droplet)
                 total_gc += audit.gc_percent
                 if len(oligos) >= target_oligos and verification_decoder.is_complete:
                     break
+            else:
+                consecutive_rejections += 1
+                if consecutive_rejections >= max_consecutive_rejections:
+                    raise ValueError(
+                        f"No candidate oligo passed the biochemical screen in "
+                        f"{consecutive_rejections} consecutive attempts; the constraints "
+                        f"are likely unsatisfiable. Last violations: "
+                        f"{'; '.join(audit.violations)}"
+                    )
 
         screening_efficiency = (
             (len(oligos) / tested_seeds) * 100.0 if tested_seeds > 0 else 0.0
