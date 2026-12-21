@@ -9,7 +9,10 @@ from dna_storage_codec.galois import (
     gf_mul,
     gf_pow,
     gf_sub,
+    poly_add,
+    poly_eval,
     poly_mul,
+    poly_scale,
 )
 
 
@@ -62,7 +65,6 @@ def test_poly_mul() -> None:
     res = poly_mul(p1, p2)
     assert res == [1, 3, 2]
 
-from dna_storage_codec.galois import poly_scale, poly_add, poly_eval
 
 def test_poly_scale_and_add_and_eval() -> None:
     poly = [1, 2, 3]

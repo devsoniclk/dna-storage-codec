@@ -2,6 +2,7 @@
 
 from dna_storage_codec.codec import DNAStorageCodec
 
+
 def main():
     message = b"Synthetic DNA Archival Preservation -- devsoniclk 2026"
     codec = DNAStorageCodec(chunk_size=16, rs_nsym=4)

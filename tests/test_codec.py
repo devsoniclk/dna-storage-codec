@@ -75,7 +75,7 @@ def test_codec_to_fasta_and_unpacking() -> None:
     data = b"Testing fasta export"
     codec = DNAStorageCodec(chunk_size=16, rs_nsym=4)
     result = codec.encode(data, redundancy=1.5)
-    oligos, metadata = result
+    oligos, _metadata = result
     assert len(oligos) > 0
     fasta = result.to_fasta()
     assert ">oligo_" in fasta
