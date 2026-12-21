@@ -117,3 +117,40 @@ def test_cli_benchmark() -> None:
     res = runner.invoke(cli, ["benchmark", "--sizes", "64,128", "--redundancy", "1.5"])
     assert res.exit_code == 0
     assert "Synthetic Benchmark" in res.output
+
+
+def test_cli_simulate_keeps_chunk_count_for_decode() -> None:
+    """Reads written by simulate must still decode without passing -k by hand."""
+    runner = CliRunner()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        input_file = os.path.join(tmpdir, "data.bin")
+        fasta_file = os.path.join(tmpdir, "pool.fasta")
+        reads_file = os.path.join(tmpdir, "reads.fasta")
+        output_file = os.path.join(tmpdir, "recovered.bin")
+
+        test_data = bytes(range(256)) * 2
+        with open(input_file, "wb") as f:
+            f.write(test_data)
+
+        res_enc = runner.invoke(cli, ["encode", "-i", input_file, "-o", fasta_file, "-r", "1.5"])
+        assert res_enc.exit_code == 0
+
+        # A noiseless channel isolates the header handling from decoding luck.
+        res_sim = runner.invoke(
+            cli,
+            [
+                "simulate", "-i", fasta_file, "-o", reads_file,
+                "--p-sub", "0", "--p-ins", "0", "--p-del", "0", "--p-drop", "0",
+            ],
+        )
+        assert res_sim.exit_code == 0
+
+        with open(fasta_file, encoding="utf-8") as f:
+            k_header = f.readline().strip().split("_K_")[1]
+        with open(reads_file, encoding="utf-8") as f:
+            assert f.readline().strip().endswith(f"_K_{k_header}")
+
+        res_dec = runner.invoke(cli, ["decode", "-i", reads_file, "-o", output_file])
+        assert res_dec.exit_code == 0
+        with open(output_file, "rb") as f:
+            assert f.read() == test_data
