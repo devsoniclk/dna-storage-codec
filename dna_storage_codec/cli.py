@@ -318,12 +318,17 @@ def simulate_cmd(
 @click.option("--max-homopolymer", default=3, show_default=True, type=int, help="Max homopolymer length")
 @click.option("--min-gc", default=40.0, show_default=True, type=float, help="Min GC percentage")
 @click.option("--max-gc", default=60.0, show_default=True, type=float, help="Max GC percentage")
+@click.option(
+    "--strict", is_flag=True, default=False,
+    help="Exit with status 1 if any sequence violates a constraint",
+)
 def validate_cmd(
     input_path: str | None,
     sequence: str | None,
     max_homopolymer: int,
     min_gc: float,
     max_gc: float,
+    strict: bool,
 ) -> None:
     """Audit oligonucleotides against physical synthesis constraints."""
     seqs: list[str] = []
@@ -362,6 +367,8 @@ def validate_cmd(
             border_style="cyan",
         )
     )
+    if strict and valid_count < total_count:
+        sys.exit(1)
 
 
 @cli.command("benchmark")
