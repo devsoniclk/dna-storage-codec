@@ -168,11 +168,19 @@ class DNAStorageCodec:
         reads: list[str],
         total_chunks: int | None = None,
     ) -> bytes:
-        """Decode a list of sequenced DNA reads back into the original binary data."""
-        decoder: FountainDecoder | None = None
+        """Decode a list of sequenced DNA reads back into the original binary data.
 
-        if total_chunks is not None:
-            decoder = FountainDecoder(K=total_chunks, chunk_size=self.chunk_size)
+        ``total_chunks`` is the source chunk count K reported in the encoding
+        metadata. It is required: the oligos do not carry it, and decoding with
+        the wrong K regenerates the wrong fountain equations.
+        """
+        if total_chunks is None:
+            raise ValueError(
+                "total_chunks is required: the source chunk count K is not stored in the "
+                "oligos. Pass metadata.total_chunks from encoding (the _K_ field of the "
+                "FASTA headers written by the CLI)."
+            )
+        decoder = FountainDecoder(K=total_chunks, chunk_size=self.chunk_size)
 
         for read in reads:
             droplet = disassemble_oligo(
@@ -183,18 +191,13 @@ class DNAStorageCodec:
                 rev_primer=self.rev_primer,
             )
             if droplet is not None:
-                if decoder is None:
-                    k_val = droplet.total_chunks if droplet.total_chunks > 0 else max(1, len(reads) // 2)
-                    decoder = FountainDecoder(K=k_val, chunk_size=self.chunk_size)
                 decoder.add_droplet(droplet)
                 if decoder.is_complete:
                     break
 
-        if decoder is None or not decoder.is_complete:
-            recovered = len(decoder.resolved_chunks) if decoder else 0
-            k_val_str = str(decoder.K) if decoder else (str(total_chunks) if total_chunks else "unknown")
+        if not decoder.is_complete:
             raise ValueError(
-                f"Decoding failed: recovered {recovered}/{k_val_str} chunks. "
+                f"Decoding failed: recovered {len(decoder.resolved_chunks)}/{decoder.K} chunks. "
                 "More sequenced reads needed."
             )
 
