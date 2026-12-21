@@ -55,6 +55,11 @@ class EncodedPool:
 class DNAStorageCodec:
     """End-to-end molecular DNA archival storage encoder and decoder."""
 
+    # Each oligo carries a 4-byte seed header ahead of the payload, and a
+    # Reed-Solomon codeword over GF(2^8) can be at most 255 bytes long.
+    SEED_HEADER_BYTES = 4
+    MAX_RS_CODEWORD_BYTES = 255
+
     def __init__(
         self,
         chunk_size: int = 32,
@@ -68,6 +73,23 @@ class DNAStorageCodec:
         fwd_primer: str = DEFAULT_FWD_PRIMER,
         rev_primer: str = DEFAULT_REV_PRIMER,
     ) -> None:
+        if chunk_size < 1:
+            raise ValueError(f"chunk_size must be at least 1, got {chunk_size}")
+        if rs_nsym < 0:
+            raise ValueError(f"rs_nsym must not be negative, got {rs_nsym}")
+        codeword_len = self.SEED_HEADER_BYTES + chunk_size + rs_nsym
+        if codeword_len > self.MAX_RS_CODEWORD_BYTES:
+            raise ValueError(
+                f"Reed-Solomon codeword of {codeword_len} bytes (4 seed + {chunk_size} "
+                f"payload + {rs_nsym} parity) exceeds the GF(2^8) limit of "
+                f"{self.MAX_RS_CODEWORD_BYTES} bytes"
+            )
+        if max_homopolymer < 1:
+            raise ValueError(f"max_homopolymer must be at least 1, got {max_homopolymer}")
+        if not 0.0 <= min_gc <= max_gc <= 100.0:
+            raise ValueError(
+                f"GC bounds must satisfy 0 <= min_gc <= max_gc <= 100, got {min_gc}..{max_gc}"
+            )
         self.chunk_size = chunk_size
         self.rs_nsym = rs_nsym
         self.max_homopolymer = max_homopolymer
