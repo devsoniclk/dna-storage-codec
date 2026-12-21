@@ -81,3 +81,22 @@ def test_rs_edge_cases() -> None:
 
     with pytest.raises(ReedSolomonError):
         rs_decode(b"abc", 5)  # msg shorter than nsym
+
+
+def test_rs_rejects_codewords_longer_than_field() -> None:
+    """GF(2^8) RS codewords hold at most 255 bytes; longer ones cannot locate errors."""
+    nsym = 4
+    with pytest.raises(ValueError, match="255"):
+        rs_encode(bytes(252), nsym)  # 252 + 4 = 256 bytes
+    with pytest.raises(ReedSolomonError, match="255"):
+        rs_decode(bytes(256), nsym)
+
+
+def test_rs_corrects_error_in_longest_codeword() -> None:
+    """A full 255 byte codeword still corrects errors at both ends."""
+    msg = bytes((i * 37) % 256 for i in range(251))
+    encoded = bytearray(rs_encode(msg, 4))
+    assert len(encoded) == 255
+    encoded[0] ^= 0x5A
+    encoded[254] ^= 0xA5
+    assert rs_decode(bytes(encoded), 4) == msg

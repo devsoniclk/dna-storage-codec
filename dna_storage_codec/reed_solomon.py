@@ -10,6 +10,10 @@ from dna_storage_codec.galois import (
     poly_mul,
 )
 
+# Error positions are identified by powers of alpha, which repeat after 255 steps,
+# so a GF(2^8) Reed-Solomon codeword can be at most 255 symbols long.
+MAX_CODEWORD_LENGTH = 255
+
 
 class ReedSolomonError(Exception):
     """Raised when Reed-Solomon decoding fails due to excessive errors."""
@@ -27,6 +31,11 @@ def rs_encode(msg: bytes, nsym: int) -> bytes:
     """Systematically encode message bytes with nsym parity bytes."""
     if nsym <= 0:
         return msg
+    if len(msg) + nsym > MAX_CODEWORD_LENGTH:
+        raise ValueError(
+            f"Codeword of {len(msg) + nsym} bytes ({len(msg)} message + {nsym} parity) "
+            f"exceeds the GF(2^8) limit of {MAX_CODEWORD_LENGTH} bytes"
+        )
     msg_list = list(msg)
     gen = rs_generator_poly(nsym)
     remainder = [0] * nsym
@@ -60,6 +69,10 @@ def rs_decode(msg: bytes, nsym: int) -> bytes:
     N = len(codeword)
     if N <= nsym:
         raise ReedSolomonError("Codeword length must exceed parity symbol count")
+    if N > MAX_CODEWORD_LENGTH:
+        raise ReedSolomonError(
+            f"Codeword length {N} exceeds the GF(2^8) limit of {MAX_CODEWORD_LENGTH} bytes"
+        )
 
     syndromes = rs_calc_syndromes(codeword, nsym)
     if max(syndromes) == 0:
