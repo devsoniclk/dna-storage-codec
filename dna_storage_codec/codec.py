@@ -206,6 +206,17 @@ class DNAStorageCodec:
             raise ValueError("Reconstructed payload is too short to contain length framing")
 
         original_size = int.from_bytes(raw_reconstructed[:4], byteorder="big")
-        payload = raw_reconstructed[4 : 4 + original_size]
+        # Encoding pads the framed payload with zeros up to exactly K chunks, so a
+        # correct decode needs every one of the K chunks and nothing but zeros after
+        # the payload. Anything else means the wrong K or a corrupted pool.
+        framed_size = 4 + original_size
+        expected_chunks = max(1, math.ceil(framed_size / self.chunk_size))
+        if expected_chunks != decoder.K or any(raw_reconstructed[framed_size:]):
+            raise ValueError(
+                f"Decoded length framing ({original_size} bytes) is inconsistent with "
+                f"{decoder.K} chunks of {self.chunk_size} bytes; check total_chunks "
+                "and chunk_size."
+            )
+        payload = raw_reconstructed[4:framed_size]
 
         return payload
