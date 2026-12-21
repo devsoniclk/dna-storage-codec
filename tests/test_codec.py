@@ -36,6 +36,17 @@ def test_codec_encode_and_decode_binary_payload() -> None:
     assert recovered == payload
 
 
+def test_codec_decode_without_chunk_count_raises() -> None:
+    """K is not stored in the oligos, so decode must not guess it and return wrong bytes."""
+    payload = bytes(range(256)) * 2
+    codec = DNAStorageCodec(chunk_size=32, rs_nsym=4)
+    oligos, _metadata = codec.encode(payload, redundancy=1.5)
+    reads = [o.sequence for o in oligos]
+
+    with pytest.raises(ValueError, match="total_chunks"):
+        codec.decode(reads)
+
+
 def test_codec_resilience_to_packet_loss() -> None:
     """Fountain codes allow exact recovery even when random oligos are dropped."""
     payload = b"Robust molecular data preservation across centuries." * 5
