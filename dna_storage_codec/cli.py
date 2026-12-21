@@ -232,7 +232,7 @@ def simulate_cmd(
     seed: int,
 ) -> None:
     """Simulate physical synthesis, PCR amplification, and sequencing channel degradation."""
-    raw_reads, _ = _read_fasta(input_path)
+    raw_reads, detected_k = _read_fasta(input_path)
     if not raw_reads:
         console.print("[red]Error: Input FASTA is empty.[/red]")
         sys.exit(1)
@@ -254,8 +254,13 @@ def simulate_cmd(
     degraded_reads = sim.simulate(oligos)
     elapsed = time.perf_counter() - t0
 
+    # Carry the source chunk count K forward so `decode` can still find it.
+    k_suffix = f"_K_{detected_k}" if detected_k is not None else ""
     with open(output_path, "w", encoding="utf-8") as f:
-        f.writelines(f">read_{idx:05d}_noisy\n{read_seq}\n" for idx, read_seq in enumerate(degraded_reads))
+        f.writelines(
+            f">read_{idx:05d}_noisy{k_suffix}\n{read_seq}\n"
+            for idx, read_seq in enumerate(degraded_reads)
+        )
 
     table = Table(title="Stochastic Channel Simulation Results", border_style="magenta")
     table.add_column("Parameter", style="bold white")
