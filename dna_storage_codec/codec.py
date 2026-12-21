@@ -14,7 +14,7 @@ from dna_storage_codec.biochemical import (
     validate_oligo_constraints,
 )
 from dna_storage_codec.fountain import FountainDecoder, FountainEncoder
-from dna_storage_codec.oligo import Oligo, assemble_oligo, disassemble_oligo
+from dna_storage_codec.oligo import Oligo, assemble_oligo, disassemble_read
 
 
 class CodecMetadata(BaseModel):
@@ -222,7 +222,7 @@ class DNAStorageCodec:
         decoder = FountainDecoder(K=total_chunks, chunk_size=self.chunk_size)
 
         for read in reads:
-            droplet = disassemble_oligo(
+            droplet = disassemble_read(
                 read,
                 chunk_size=self.chunk_size,
                 rs_nsym=self.rs_nsym,

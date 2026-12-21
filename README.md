@@ -49,6 +49,7 @@ flowchart TD
 2. **Payload Whitening**: Scrambles raw byte sequences with a seed-derived PRNG keystream to prevent repetitive byte runs from translating into hazardous homopolymers.
 3. **Inner Reed-Solomon Code ($\text{GF}(2^8)$)**: Appends systematic error-correction parity symbols to each packet, allowing single-oligo substitution recovery before fountain belief propagation.
 4. **Biochemical Filter Gate**: Evaluates candidate oligonucleotides for homopolymer run length, GC window distribution, and reverse-complement stem-loop hairpin thermodynamics.
+5. **Strand-Agnostic Read Parsing**: Sequencers report reads from either strand. A read that does not parse as written but carries a reverse-complemented primer is flipped and parsed again, so reverse strand reads count toward recovery.
 
 ---
 

@@ -8,6 +8,7 @@ from dna_storage_codec.biochemical import (
     DEFAULT_REV_PRIMER,
     bytes_to_dna,
     dna_to_bytes,
+    reverse_complement,
 )
 from dna_storage_codec.fountain import Droplet
 from dna_storage_codec.reed_solomon import ReedSolomonError, rs_decode, rs_encode
@@ -119,3 +120,28 @@ def disassemble_oligo(
         return Droplet(seed=seed, degree=0, chunk_indices=[], payload=payload)
     except (ReedSolomonError, ValueError):
         return None
+
+
+def disassemble_read(
+    sequence: str,
+    chunk_size: int,
+    rs_nsym: int = 4,
+    fwd_primer: str = DEFAULT_FWD_PRIMER,
+    rev_primer: str = DEFAULT_REV_PRIMER,
+) -> Droplet | None:
+    """Extract a droplet from a read sequenced from either strand.
+
+    Sequencers report reads in both orientations. If the read does not parse as
+    written and carries a reverse-complemented primer, it is flipped and parsed
+    again. Reads with no primer in either orientation are not flipped, so a failed
+    read gets no second chance at a spurious Reed-Solomon match.
+    """
+    droplet = disassemble_oligo(sequence, chunk_size, rs_nsym, fwd_primer, rev_primer)
+    if droplet is not None:
+        return droplet
+    seq_upper = sequence.upper()
+    if reverse_complement(rev_primer) in seq_upper or reverse_complement(fwd_primer) in seq_upper:
+        return disassemble_oligo(
+            reverse_complement(seq_upper), chunk_size, rs_nsym, fwd_primer, rev_primer
+        )
+    return None
