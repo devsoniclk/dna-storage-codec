@@ -81,18 +81,26 @@ def disassemble_oligo(
     seq_upper = sequence.upper()
     start_idx = 0
     end_idx = len(seq_upper)
+    expected_nt = (4 + chunk_size + rs_nsym) * 4
 
     fwd_idx = seq_upper.find(fwd_primer)
+    rev_idx = seq_upper.rfind(rev_primer)
     if fwd_idx != -1:
         start_idx = fwd_idx + len(fwd_primer)
+    elif rev_idx >= expected_nt:
+        # Forward primer damaged by a sequencing error: anchor on the reverse primer.
+        start_idx = rev_idx - expected_nt
+    elif rev_idx == -1 and len(seq_upper) == len(fwd_primer) + expected_nt + len(rev_primer):
+        # Neither primer matched exactly, but the read has exactly the full oligo
+        # length, so both primers are present with substitutions: parse the payload
+        # at its standard offset.
+        start_idx = len(fwd_primer)
 
-    rev_idx = seq_upper.rfind(rev_primer)
     if rev_idx != -1 and rev_idx >= start_idx:
         end_idx = rev_idx
 
     internal_dna = seq_upper[start_idx:end_idx]
 
-    expected_nt = (4 + chunk_size + rs_nsym) * 4
     if len(internal_dna) < expected_nt:
         return None
     internal_dna = internal_dna[:expected_nt]
