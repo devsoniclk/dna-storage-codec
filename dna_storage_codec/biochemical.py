@@ -103,15 +103,17 @@ def has_hairpin(seq: str, min_stem: int = 6, max_loop: int = 8) -> bool:
     """Detect presence of potential secondary hairpin loops (inverted repeats)."""
     seq_upper = seq.upper()
     n = len(seq_upper)
-    for i in range(n - min_stem - 3):
-        stem1 = seq_upper[i : i + min_stem]
-        stem2_target = reverse_complement(stem1)
-        # Search for stem2 within [3, max_loop] distance
+    # The reverse complement of seq[i:i + k] is rc[n - i - k:n - i], so one pass
+    # over the whole sequence replaces a reverse complement per window. This scan
+    # runs on every candidate oligo during encoding and dominates its cost.
+    rc = reverse_complement(seq_upper)
+    for i in range(n - 2 * min_stem - 2):
+        stem2_target = rc[n - i - min_stem : n - i]
+        # The partner stem starts after a loop of 3 to max_loop bases.
         start_loop = i + min_stem + 3
-        end_loop = min(n - min_stem + 1, i + min_stem + max_loop + 1)
-        for j in range(start_loop, end_loop):
-            if seq_upper[j : j + min_stem] == stem2_target:
-                return True
+        end = min(n, i + 2 * min_stem + max_loop)
+        if seq_upper.find(stem2_target, start_loop, end) != -1:
+            return True
     return False
 
 
