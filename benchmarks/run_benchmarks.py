@@ -23,7 +23,7 @@ def benchmark_roundtrip():
     assert recovered == data
     print(f"Encoded {payload_size} bytes in {enc_time:.4f}s ({payload_size / enc_time / 1024:.2f} KB/s)")
     print(f"Decoded {len(reads)} reads in {dec_time:.4f}s ({payload_size / dec_time / 1024:.2f} KB/s)")
-    print(f"Efficiency: {meta.screening_efficiency:.2%}, Total Oligos: {len(oligos)}")
+    print(f"Efficiency: {meta.screening_efficiency:.1f}%, Total Oligos: {len(oligos)}")
 
 if __name__ == "__main__":
     benchmark_roundtrip()
