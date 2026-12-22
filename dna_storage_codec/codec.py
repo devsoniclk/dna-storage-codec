@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import random
 from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
@@ -29,6 +30,10 @@ def fasta_header_params(
     if sha256_checksum is not None:
         params += f"_S_{sha256_checksum}"
     return params
+
+
+class FramingError(ValueError):
+    """The decoded chunks do not hold a correctly framed payload."""
 
 
 class CodecMetadata(BaseModel):
@@ -241,16 +246,28 @@ class DNAStorageCodec:
 
         return EncodedPool(oligos=oligos, metadata=metadata)
 
+    # Extra read orders tried when a decode does not match the expected checksum.
+    CHECKSUM_RETRIES = 8
+
     def decode(
         self,
         reads: list[str],
         total_chunks: int | None = None,
+        expected_sha256: str | None = None,
     ) -> bytes:
         """Decode a list of sequenced DNA reads back into the original binary data.
 
         ``total_chunks`` is the source chunk count K reported in the encoding
         metadata. It is required: the oligos do not carry it, and decoding with
         the wrong K regenerates the wrong fountain equations.
+
+        ``expected_sha256`` is the ``sha256_checksum`` from the encoding metadata.
+        When given, only a payload with that digest is returned. A badly damaged
+        read is occasionally "corrected" by Reed-Solomon into a wrong but valid
+        codeword that corrupts the decode, so on a mismatch the reads are decoded
+        again in up to ``CHECKSUM_RETRIES`` other fixed orders, which builds the
+        solution from a different subset of them. ``ValueError`` is raised if none
+        of them matches.
         """
         if total_chunks is None:
             raise ValueError(
@@ -269,6 +286,30 @@ class DNAStorageCodec:
                 f"Decoding failed: {total_chunks} source chunks need at least "
                 f"{total_chunks} reads, but only {len(reads)} were given."
             )
+        if expected_sha256 is None:
+            return self._decode_once(reads, total_chunks)
+
+        # Whether the fountain equations reach full rank does not depend on the
+        # read order, so a decode that runs out of reads is not retried.
+        for attempt in range(self.CHECKSUM_RETRIES + 1):
+            order = reads
+            if attempt:
+                order = list(reads)
+                random.Random(attempt).shuffle(order)
+            try:
+                payload = self._decode_once(order, total_chunks)
+            except FramingError:
+                continue
+            if hashlib.sha256(payload).hexdigest() == expected_sha256:
+                return payload
+        raise ValueError(
+            f"Decoding failed: SHA-256 checksum mismatch, no payload matching "
+            f"{expected_sha256[:16]}... was recovered in {self.CHECKSUM_RETRIES + 1} "
+            "read orders."
+        )
+
+    def _decode_once(self, reads: list[str], total_chunks: int) -> bytes:
+        """Decode the reads once, feeding them to the fountain decoder in the given order."""
         decoder = FountainDecoder(K=total_chunks, chunk_size=self.chunk_size)
 
         for read in reads:
@@ -292,7 +333,7 @@ class DNAStorageCodec:
 
         raw_reconstructed = decoder.reconstruct()
         if len(raw_reconstructed) < 4:
-            raise ValueError("Reconstructed payload is too short to contain length framing")
+            raise FramingError("Reconstructed payload is too short to contain length framing")
 
         original_size = int.from_bytes(raw_reconstructed[:4], byteorder="big")
         # Encoding pads the framed payload with zeros up to exactly K chunks, so a
@@ -301,7 +342,7 @@ class DNAStorageCodec:
         framed_size = 4 + original_size
         expected_chunks = max(1, math.ceil(framed_size / self.chunk_size))
         if expected_chunks != decoder.K or any(raw_reconstructed[framed_size:]):
-            raise ValueError(
+            raise FramingError(
                 f"Decoded length framing ({original_size} bytes) is inconsistent with "
                 f"{decoder.K} chunks of {self.chunk_size} bytes; check total_chunks "
                 "and chunk_size."

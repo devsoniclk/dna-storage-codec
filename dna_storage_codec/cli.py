@@ -1,6 +1,5 @@
 """Command-line interface for molecular DNA archival storage codec."""
 
-import hashlib
 import json
 import math
 import os
@@ -282,21 +281,14 @@ def decode_cmd(
     t0 = time.perf_counter()
     try:
         codec = DNAStorageCodec(chunk_size=chunk_size, rs_nsym=rs_nsym)
-        recovered = codec.decode(reads, total_chunks=total_chunks)
+        # With the recorded checksum, decode only returns a payload that matches it.
+        recovered = codec.decode(
+            reads, total_chunks=total_chunks, expected_sha256=expected_sha256
+        )
         elapsed = time.perf_counter() - t0
     except ValueError as e:
         console.print(f"[bold red]Error:[/bold red] {e}")
         sys.exit(1)
-
-    if expected_sha256 is not None:
-        actual_sha256 = hashlib.sha256(recovered).hexdigest()
-        if actual_sha256 != expected_sha256:
-            console.print(
-                "[bold red]Decoding failed:[/bold red] SHA-256 checksum mismatch "
-                f"(expected {expected_sha256[:16]}..., got {actual_sha256[:16]}...). "
-                "Output not written."
-            )
-            sys.exit(1)
 
     with _open_output(output_path, "wb") as f:
         f.write(recovered)
