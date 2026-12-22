@@ -246,6 +246,17 @@ class DNAStorageCodec:
                 "oligos. Pass metadata.total_chunks from encoding (the _K_ field of the "
                 "FASTA headers written by the CLI)."
             )
+        if total_chunks < 1:
+            raise ValueError(f"total_chunks must be at least 1, got {total_chunks}")
+        reads = list(reads)
+        if total_chunks > len(reads):
+            # Every read yields at most one fountain equation, so fewer than K reads
+            # can never resolve K chunks. Checking first also keeps a bogus K (for
+            # example from a damaged FASTA header) from sizing the decoder's tables.
+            raise ValueError(
+                f"Decoding failed: {total_chunks} source chunks need at least "
+                f"{total_chunks} reads, but only {len(reads)} were given."
+            )
         decoder = FountainDecoder(K=total_chunks, chunk_size=self.chunk_size)
 
         for read in reads:
