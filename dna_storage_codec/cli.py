@@ -387,6 +387,9 @@ def validate_cmd(
         seqs.append(sequence.strip())
     elif input_path:
         seqs, _ = _read_pool(input_path)
+        if not seqs:
+            console.print("[red]Error: No DNA sequences found in input.[/red]")
+            sys.exit(1)
     else:
         console.print("[red]Error: Provide either --input <fasta> or --sequence <dna>.[/red]")
         sys.exit(1)

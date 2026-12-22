@@ -1,5 +1,6 @@
 """Tests for the exit status of the validate command."""
 
+import pytest
 from click.testing import CliRunner
 
 from dna_storage_codec.cli import cli
@@ -29,3 +30,17 @@ def test_validate_strict_passes_compliant_input() -> None:
     runner = CliRunner()
     res = runner.invoke(cli, ["validate", "--strict", "-s", COMPLIANT])
     assert res.exit_code == 0, res.output
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["", ">oligo_00000_seed_1_K_3\n", '{"metadata": {}, "oligos": []}'],
+)
+def test_validate_fails_when_input_has_no_sequences(tmp_path, content) -> None:
+    """An empty or truncated pool must not pass a --strict gate as 0 of 0 compliant."""
+    path = tmp_path / "pool.fasta"
+    path.write_text(content, encoding="utf-8")
+    for extra in ([], ["--strict"]):
+        res = CliRunner().invoke(cli, ["validate", *extra, "-i", str(path)])
+        assert res.exit_code == 1, res.output
+        assert "No DNA sequences found" in res.output
