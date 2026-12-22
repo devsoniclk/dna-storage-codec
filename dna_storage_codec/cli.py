@@ -68,10 +68,17 @@ def _read_pool(path: str) -> tuple[list[str], dict]:
     ``encode -f json``; its ``metadata`` is returned. Anything else is FASTA, and
     the parameters found in its headers are returned instead.
     """
-    with open(path, "r", encoding="utf-8-sig") as f:
-        head = f.read(4096).lstrip()
-    if not head.startswith("{"):
-        return _read_fasta(path)
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            head = f.read(4096).lstrip()
+        if not head.startswith("{"):
+            return _read_fasta(path)
+    except UnicodeDecodeError:
+        # For example a gzipped pool, or the binary file that was encoded.
+        console.print(
+            f"[bold red]Error:[/bold red] {path} is not a UTF-8 text FASTA file or JSON pool"
+        )
+        sys.exit(1)
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
             pool = json.load(f)
