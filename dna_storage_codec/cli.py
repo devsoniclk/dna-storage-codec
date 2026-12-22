@@ -76,9 +76,19 @@ def _read_pool(path: str) -> tuple[list[str], dict]:
         with open(path, "r", encoding="utf-8") as f:
             pool = json.load(f)
         reads = [item["sequence"] for item in pool.get("oligos", [])]
+        if not all(isinstance(read, str) for read in reads):
+            raise TypeError("every oligo sequence must be a string")
         meta = pool.get("metadata", {})
         if not isinstance(meta, dict):
             raise TypeError("metadata is not an object")
+        for name in _HEADER_PARAM_NAMES.values():
+            value = meta.get(name)
+            if name in meta and (not isinstance(value, int) or isinstance(value, bool)):
+                raise TypeError(f"metadata {name} must be an integer, got {value!r}")
+        if "sha256_checksum" in meta and not isinstance(meta["sha256_checksum"], str):
+            raise TypeError(
+                f"metadata sha256_checksum must be a string, got {meta['sha256_checksum']!r}"
+            )
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         console.print(f"[bold red]Error:[/bold red] {path} is not a valid JSON pool: {e}")
         sys.exit(1)
