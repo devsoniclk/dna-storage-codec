@@ -71,6 +71,83 @@ def assemble_oligo(
     )
 
 
+def _within_one_edit(a: str, b: str) -> bool:
+    """Return True if one substitution, insertion or deletion at most turns a into b."""
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    if abs(len(a) - len(b)) != 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1 :]
+
+
+def _primer_adjoins(flank: str, primer: str, before: bool) -> bool:
+    """Return True if the primer, with one sequencing error at most, touches the payload.
+
+    ``flank`` is the read outside the payload: everything before it when ``before``
+    is set, everything after it otherwise. An empty flank means the primer was
+    trimmed off exactly at the payload boundary.
+    """
+    n = len(primer)
+    if len(flank) < n - 1:
+        # The read ends inside the primer (or the primer was trimmed off): what
+        # is left of it must match exactly.
+        return primer.endswith(flank) if before else primer.startswith(flank)
+    for k in (n - 1, n, n + 1):
+        if k <= len(flank):
+            part = flank[-k:] if before else flank[:k]
+            if _within_one_edit(part, primer):
+                return True
+    return False
+
+
+def _payload_start(
+    seq: str, expected_nt: int, fwd_primer: str, rev_primer: str
+) -> int | None:
+    """Locate the payload in a read, or return None if its position cannot be trusted.
+
+    An insertion or deletion shifts every base after it, and Reed-Solomon then
+    "corrects" roughly one shifted read in a hundred into a wrong but valid
+    codeword that silently corrupts the fountain decode. So a payload position is
+    accepted only when the primers on both sides agree with it: an exact primer
+    match, or a primer with at most one sequencing error right next to the payload.
+    """
+    fwd_idx = seq.find(fwd_primer)
+    rev_idx = seq.rfind(rev_primer)
+    if fwd_idx != -1:
+        start = fwd_idx + len(fwd_primer)
+        if rev_idx >= start:
+            # Both primers matched: the payload must fill the gap between them exactly.
+            return start if rev_idx - start == expected_nt else None
+        tail = seq[start + expected_nt :]
+        if len(seq) - start < expected_nt or not _primer_adjoins(tail, rev_primer, False):
+            return None
+        return start
+    if rev_idx != -1:
+        # Forward primer damaged by a sequencing error: anchor on the reverse primer.
+        start = rev_idx - expected_nt
+        if start < 0 or not _primer_adjoins(seq[:start], fwd_primer, True):
+            return None
+        return start
+    n_fwd, n_rev = len(fwd_primer), len(rev_primer)
+    if len(seq) == n_fwd + expected_nt + n_rev:
+        # Neither primer matched exactly, but the read has the full oligo length:
+        # parse the payload at its standard offset if both primers are only
+        # slightly damaged.
+        head, tail = seq[:n_fwd], seq[n_fwd + expected_nt :]
+        if _within_one_edit(head, fwd_primer) and _within_one_edit(tail, rev_primer):
+            return n_fwd
+        return None
+    if len(seq) == expected_nt:
+        # A read already trimmed of both primers.
+        return 0
+    return None
+
+
 def disassemble_oligo(
     sequence: str,
     chunk_size: int,
@@ -80,37 +157,11 @@ def disassemble_oligo(
 ) -> Droplet | None:
     """Parse, error-correct, and extract a droplet from a sequenced read."""
     seq_upper = sequence.upper()
-    start_idx = 0
-    end_idx = len(seq_upper)
     expected_nt = (4 + chunk_size + rs_nsym) * 4
-
-    fwd_idx = seq_upper.find(fwd_primer)
-    rev_idx = seq_upper.rfind(rev_primer)
-    if fwd_idx != -1:
-        start_idx = fwd_idx + len(fwd_primer)
-    elif rev_idx >= expected_nt:
-        # Forward primer damaged by a sequencing error: anchor on the reverse primer.
-        start_idx = rev_idx - expected_nt
-    elif rev_idx == -1 and len(seq_upper) == len(fwd_primer) + expected_nt + len(rev_primer):
-        # Neither primer matched exactly, but the read has exactly the full oligo
-        # length, so both primers are present with substitutions: parse the payload
-        # at its standard offset.
-        start_idx = len(fwd_primer)
-
-    if rev_idx != -1 and rev_idx >= start_idx:
-        end_idx = rev_idx
-
-    internal_dna = seq_upper[start_idx:end_idx]
-
-    if len(internal_dna) < expected_nt:
+    start_idx = _payload_start(seq_upper, expected_nt, fwd_primer, rev_primer)
+    if start_idx is None:
         return None
-    internal_dna = internal_dna[:expected_nt]
-    if fwd_idx != -1 and rev_idx != -1 and end_idx - start_idx != expected_nt:
-        # Both primers matched but the payload between them has the wrong length,
-        # so the read carries an insertion or deletion. Every base after it is
-        # shifted, and Reed-Solomon would sometimes "correct" the shifted bytes into
-        # a wrong but valid codeword that silently corrupts the fountain decode.
-        return None
+    internal_dna = seq_upper[start_idx : start_idx + expected_nt]
 
     try:
         raw_bytes = dna_to_bytes(internal_dna)
