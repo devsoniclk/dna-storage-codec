@@ -155,8 +155,12 @@ def disassemble_oligo(
     fwd_primer: str = DEFAULT_FWD_PRIMER,
     rev_primer: str = DEFAULT_REV_PRIMER,
 ) -> Droplet | None:
-    """Parse, error-correct, and extract a droplet from a sequenced read."""
+    """Parse, error-correct, and extract a droplet from a sequenced read.
+
+    Matching ignores case, in the read and in the primers alike.
+    """
     seq_upper = sequence.upper()
+    fwd_primer, rev_primer = fwd_primer.upper(), rev_primer.upper()
     expected_nt = (4 + chunk_size + rs_nsym) * 4
     start_idx = _payload_start(seq_upper, expected_nt, fwd_primer, rev_primer)
     if start_idx is None:
@@ -197,6 +201,7 @@ def disassemble_read(
     if droplet is not None:
         return droplet
     seq_upper = sequence.upper()
+    fwd_primer, rev_primer = fwd_primer.upper(), rev_primer.upper()
     if reverse_complement(rev_primer) in seq_upper or reverse_complement(fwd_primer) in seq_upper:
         return disassemble_oligo(
             reverse_complement(seq_upper), chunk_size, rs_nsym, fwd_primer, rev_primer
