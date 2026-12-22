@@ -18,6 +18,13 @@ class NoisyChannelSimulator:
         p_drop: float = 0.05,
         seed: int = 42,
     ) -> None:
+        rates = {"p_sub": p_sub, "p_ins": p_ins, "p_del": p_del, "p_drop": p_drop}
+        for name, rate in rates.items():
+            if not 0.0 <= rate <= 1.0:
+                raise ValueError(f"{name} must be a probability between 0 and 1, got {rate}")
+        if p_sub + p_del > 1.0:
+            # Each base takes one draw that decides deletion, then substitution.
+            raise ValueError(f"p_sub + p_del must not exceed 1, got {p_sub + p_del}")
         self.p_sub = p_sub
         self.p_ins = p_ins
         self.p_del = p_del
