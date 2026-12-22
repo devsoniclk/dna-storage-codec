@@ -29,11 +29,20 @@ COMPLEMENT = {
     "C": "G",
     "G": "C",
     "N": "N",
+    # Lowercase (soft masked) bases keep their case.
+    "a": "t",
+    "t": "a",
+    "c": "g",
+    "g": "c",
+    "n": "n",
 }
 
 
 def reverse_complement(seq: str) -> str:
-    """Compute the reverse complement of a nucleotide sequence."""
+    """Compute the reverse complement of a nucleotide sequence.
+
+    Case is preserved; any character other than A, C, G, T or N becomes ``N``.
+    """
     return "".join(COMPLEMENT.get(base, "N") for base in reversed(seq))
 
 
