@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+from typing import IO
 
 import click
 from rich.console import Console
@@ -95,6 +96,15 @@ def _read_pool(path: str) -> tuple[list[str], dict]:
     return reads, meta
 
 
+def _open_output(path: str, mode: str) -> IO:
+    """Open an output file, or exit with a one line error if it cannot be created."""
+    try:
+        return open(path, mode, encoding=None if "b" in mode else "utf-8")
+    except OSError as e:
+        console.print(f"[bold red]Error:[/bold red] cannot write {path}: {e.strerror or e}")
+        sys.exit(1)
+
+
 def _write_fasta(
     oligos: list[Oligo],
     path: str,
@@ -105,7 +115,7 @@ def _write_fasta(
 ) -> None:
     """Write oligos to a FASTA file whose headers record the codec parameters."""
     header_params = fasta_header_params(total_chunks, chunk_size, rs_nsym, sha256_checksum)
-    with open(path, "w", encoding="utf-8") as f:
+    with _open_output(path, "w") as f:
         for idx, oligo in enumerate(oligos):
             f.write(f">oligo_{idx:05d}_seed_{oligo.seed}{header_params}\n")
             f.write(f"{oligo.sequence}\n")
@@ -204,7 +214,7 @@ def encode_cmd(
                 for o in oligos
             ],
         }
-        with open(output_path, "w", encoding="utf-8") as f:
+        with _open_output(output_path, "w") as f:
             json.dump(json_data, f, indent=2)
 
     table = Table(title="Molecular DNA Encoding Summary", border_style="cyan")
@@ -288,7 +298,7 @@ def decode_cmd(
             )
             sys.exit(1)
 
-    with open(output_path, "wb") as f:
+    with _open_output(output_path, "wb") as f:
         f.write(recovered)
 
     table = Table(title="Molecular DNA Decoding Verification", border_style="cyan")
@@ -368,7 +378,7 @@ def simulate_cmd(
     )
     if "sha256_checksum" in header_params:
         param_suffix += f"_S_{header_params['sha256_checksum']}"
-    with open(output_path, "w", encoding="utf-8") as f:
+    with _open_output(output_path, "w") as f:
         f.writelines(
             f">read_{idx:05d}_noisy{param_suffix}\n{read_seq}\n"
             for idx, read_seq in enumerate(degraded_reads)
