@@ -38,6 +38,13 @@ def test_reverse_complement() -> None:
     assert reverse_complement("ATGC") == "GCAT"
 
 
+def test_reverse_complement_keeps_lowercase_bases() -> None:
+    """Soft masked (lowercase) reads must not turn into runs of N."""
+    assert reverse_complement("aacg") == "cgtt"
+    assert reverse_complement("ACgtN") == "NacGT"
+    assert reverse_complement("AXn") == "nNT"
+
+
 def test_homopolymer_detection() -> None:
     """Validate calculation of max consecutive identical nucleotides."""
     assert max_homopolymer_run("") == 0
