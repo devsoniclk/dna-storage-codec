@@ -90,3 +90,17 @@ def test_validate_oligo_constraints() -> None:
     bad_report = validate_oligo_constraints(bad_seq)
     assert not bad_report.is_valid
     assert len(bad_report.violations) >= 1
+
+
+@pytest.mark.parametrize("bad", ["X", "N", "-", " ", "U"])
+def test_validate_oligo_constraints_rejects_non_nucleotides(bad) -> None:
+    """A character that is not a base can never be synthesized, whatever its GC content."""
+    clean_seq = "AAGCCCAATAAACCACTCTGACTGGCCGAATAGGGATATAGGCAACGACATGTGCGGCGA"
+    report = validate_oligo_constraints(clean_seq[:30] + bad + clean_seq[30:])
+    assert not report.is_valid
+    assert report.violations == [f"Non-nucleotide characters: {bad.upper()!r}"]
+
+
+def test_validate_oligo_constraints_accepts_lowercase_bases() -> None:
+    clean_seq = "AAGCCCAATAAACCACTCTGACTGGCCGAATAGGGATATAGGCAACGACATGTGCGGCGA"
+    assert validate_oligo_constraints(clean_seq.lower()).is_valid

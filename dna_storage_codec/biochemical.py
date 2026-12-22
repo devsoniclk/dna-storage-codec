@@ -147,8 +147,17 @@ def validate_oligo_constraints(
     min_stem: int = 6,
     max_loop: int = 8,
 ) -> BiochemicalReport:
-    """Audit a DNA sequence against chemical synthesis constraints."""
+    """Audit a DNA sequence against chemical synthesis constraints.
+
+    Any character other than A, C, G or T (in either case) is a violation, since
+    it cannot be synthesized as a defined base.
+    """
     violations = []
+    invalid = sorted(set(seq.upper()) - set(BASE_TO_BITS))
+    if invalid:
+        violations.append(
+            "Non-nucleotide characters: " + ", ".join(repr(c) for c in invalid)
+        )
     actual_max_hp = max_homopolymer_run(seq)
     if actual_max_hp > max_homopolymer:
         violations.append(
