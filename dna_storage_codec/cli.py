@@ -54,6 +54,30 @@ def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
     return sequences, params
 
 
+def _read_pool(path: str) -> tuple[list[str], dict]:
+    """Read sequences and encoding metadata from a JSON pool or a FASTA file.
+
+    A file whose first non blank character is ``{`` is a JSON pool written by
+    ``encode -f json``; its ``metadata`` is returned. Anything else is FASTA, and
+    the parameters found in its headers are returned instead.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        head = f.read(4096).lstrip()
+    if not head.startswith("{"):
+        return _read_fasta(path)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            pool = json.load(f)
+        reads = [item["sequence"] for item in pool.get("oligos", [])]
+        meta = pool.get("metadata", {})
+        if not isinstance(meta, dict):
+            raise TypeError("metadata is not an object")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        console.print(f"[bold red]Error:[/bold red] {path} is not a valid JSON pool: {e}")
+        sys.exit(1)
+    return reads, meta
+
+
 def _write_fasta(
     oligos: list[Oligo], path: str, total_chunks: int, chunk_size: int, rs_nsym: int
 ) -> None:
@@ -205,27 +229,14 @@ def decode_cmd(
     total_chunks: int | None,
 ) -> None:
     """Decode sequenced DNA reads back into the original bit-exact payload."""
-    expected_sha256: str | None = None
-    if input_path.endswith(".json"):
-        with open(input_path, "r", encoding="utf-8") as f:
-            payload_json = json.load(f)
-            reads = [item["sequence"] for item in payload_json.get("oligos", [])]
-            meta = payload_json.get("metadata", {})
-            if total_chunks is None:
-                total_chunks = meta.get("total_chunks")
-            if chunk_size is None:
-                chunk_size = meta.get("chunk_size")
-            if rs_nsym is None:
-                rs_nsym = meta.get("rs_nsym")
-            expected_sha256 = meta.get("sha256_checksum")
-    else:
-        reads, header_params = _read_fasta(input_path)
-        if total_chunks is None:
-            total_chunks = header_params.get("total_chunks")
-        if chunk_size is None:
-            chunk_size = header_params.get("chunk_size")
-        if rs_nsym is None:
-            rs_nsym = header_params.get("rs_nsym")
+    reads, meta = _read_pool(input_path)
+    if total_chunks is None:
+        total_chunks = meta.get("total_chunks")
+    if chunk_size is None:
+        chunk_size = meta.get("chunk_size")
+    if rs_nsym is None:
+        rs_nsym = meta.get("rs_nsym")
+    expected_sha256: str | None = meta.get("sha256_checksum")
 
     if not reads:
         console.print("[red]Error: No DNA sequences found in input.[/red]")
@@ -281,7 +292,7 @@ def decode_cmd(
 @click.option(
     "-i", "--input", "input_path", required=True,
     type=click.Path(exists=True, dir_okay=False),
-    help="Input pristine oligos (FASTA)",
+    help="Input pristine oligos (FASTA or JSON pool)",
 )
 @click.option("-o", "--output", "output_path", required=True, help="Output degraded reads destination (FASTA)")
 @click.option("--p-sub", default=0.005, show_default=True, type=float, help="Base substitution error rate")
@@ -299,7 +310,7 @@ def simulate_cmd(
     seed: int,
 ) -> None:
     """Simulate physical synthesis, PCR amplification, and sequencing channel degradation."""
-    raw_reads, header_params = _read_fasta(input_path)
+    raw_reads, header_params = _read_pool(input_path)
     if not raw_reads:
         console.print("[red]Error: Input FASTA is empty.[/red]")
         sys.exit(1)
@@ -352,7 +363,7 @@ def simulate_cmd(
 @click.option(
     "-i", "--input", "input_path", default=None,
     type=click.Path(exists=True, dir_okay=False),
-    help="FASTA file of sequences to audit",
+    help="FASTA file or JSON pool of sequences to audit",
 )
 @click.option("-s", "--sequence", default=None, help="Single DNA sequence string to audit")
 @click.option("--max-homopolymer", default=3, show_default=True, type=int, help="Max homopolymer length")
@@ -375,7 +386,7 @@ def validate_cmd(
     if sequence:
         seqs.append(sequence.strip())
     elif input_path:
-        seqs, _ = _read_fasta(input_path)
+        seqs, _ = _read_pool(input_path)
     else:
         console.print("[red]Error: Provide either --input <fasta> or --sequence <dna>.[/red]")
         sys.exit(1)
