@@ -17,6 +17,11 @@ from dna_storage_codec.fountain import FountainDecoder, FountainEncoder
 from dna_storage_codec.oligo import Oligo, assemble_oligo, disassemble_read
 
 
+def fasta_header_params(total_chunks: int, chunk_size: int, rs_nsym: int) -> str:
+    """Header suffix recording what decoding needs: K, chunk size and parity count."""
+    return f"_K_{total_chunks}_C_{chunk_size}_R_{rs_nsym}"
+
+
 class CodecMetadata(BaseModel):
     """Archival metadata tracking encoding efficiency and physical oligo metrics."""
 
@@ -47,7 +52,10 @@ class EncodedPool:
         """Export oligo pool to FASTA format."""
         lines = []
         for idx, oligo in enumerate(self.oligos):
-            lines.append(f">oligo_{idx:05d}_seed_{oligo.seed}_K_{oligo.total_chunks}")
+            params = fasta_header_params(
+                self.metadata.total_chunks, self.metadata.chunk_size, self.metadata.rs_nsym
+            )
+            lines.append(f">oligo_{idx:05d}_seed_{oligo.seed}{params}")
             lines.append(oligo.sequence)
         return "\n".join(lines)
 

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -15,29 +16,34 @@ from dna_storage_codec.biochemical import (
     validate_oligo_constraints,
 )
 from dna_storage_codec.channel import NoisyChannelSimulator
-from dna_storage_codec.codec import DNAStorageCodec
+from dna_storage_codec.codec import DNAStorageCodec, fasta_header_params
 from dna_storage_codec.oligo import Oligo
 
 console = Console()
 
 
-def _read_fasta(path: str) -> tuple[list[str], int | None]:
-    """Parse sequences and optional K parameter from a FASTA file."""
+# Header fields written by encode: source chunk count, chunk size and parity count.
+_HEADER_PARAM = re.compile(r"_([KCR])_(\d+)")
+_HEADER_PARAM_NAMES = {"K": "total_chunks", "C": "chunk_size", "R": "rs_nsym"}
+
+
+def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
+    """Parse sequences and any codec parameters recorded in the FASTA headers.
+
+    The returned dict holds ``total_chunks``, ``chunk_size`` and ``rs_nsym`` for
+    each one found in a header (the first header that carries it wins).
+    """
     sequences = []
     current_seq = []
-    detected_k = None
+    params: dict[str, int] = {}
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             if line.startswith(">"):
-                if detected_k is None and "_K_" in line:
-                    try:
-                        parts = line.split("_K_")
-                        detected_k = int(parts[1].split()[0].split("_")[0])
-                    except (ValueError, IndexError):
-                        pass
+                for key, value in _HEADER_PARAM.findall(line):
+                    params.setdefault(_HEADER_PARAM_NAMES[key], int(value))
                 if current_seq:
                     sequences.append("".join(current_seq))
                     current_seq = []
@@ -45,15 +51,17 @@ def _read_fasta(path: str) -> tuple[list[str], int | None]:
                 current_seq.append(line)
         if current_seq:
             sequences.append("".join(current_seq))
-    return sequences, detected_k
+    return sequences, params
 
 
-def _write_fasta(oligos: list[Oligo], path: str, total_chunks: int | None = None) -> None:
-    """Write oligos to a FASTA file with K tracking in the header."""
-    k_val = total_chunks if total_chunks is not None else (oligos[0].total_chunks if oligos else 0)
+def _write_fasta(
+    oligos: list[Oligo], path: str, total_chunks: int, chunk_size: int, rs_nsym: int
+) -> None:
+    """Write oligos to a FASTA file whose headers record the codec parameters."""
+    header_params = fasta_header_params(total_chunks, chunk_size, rs_nsym)
     with open(path, "w", encoding="utf-8") as f:
         for idx, oligo in enumerate(oligos):
-            f.write(f">oligo_{idx:05d}_seed_{oligo.seed}_K_{k_val}\n")
+            f.write(f">oligo_{idx:05d}_seed_{oligo.seed}{header_params}\n")
             f.write(f"{oligo.sequence}\n")
 
 
@@ -119,7 +127,13 @@ def encode_cmd(
     bits_per_nt = (len(data) * 8) / total_nucleotides if total_nucleotides > 0 else 0.0
 
     if output_format == "fasta":
-        _write_fasta(oligos, output_path, total_chunks=metadata.total_chunks)
+        _write_fasta(
+            oligos,
+            output_path,
+            total_chunks=metadata.total_chunks,
+            chunk_size=metadata.chunk_size,
+            rs_nsym=metadata.rs_nsym,
+        )
     else:
         json_data = {
             "metadata": {
@@ -176,11 +190,11 @@ def encode_cmd(
 @click.option("-o", "--output", "output_path", required=True, help="Decoded binary file destination")
 @click.option(
     "-c", "--chunk-size", default=None, type=int,
-    help="Payload chunk size in bytes  [default: from JSON metadata, else 32]",
+    help="Payload chunk size in bytes  [default: from JSON metadata or FASTA headers, else 32]",
 )
 @click.option(
     "--rs-nsym", default=None, type=int,
-    help="Reed-Solomon parity symbol count  [default: from JSON metadata, else 4]",
+    help="Reed-Solomon parity symbol count  [default: from JSON metadata or FASTA headers, else 4]",
 )
 @click.option("-k", "--total-chunks", default=None, type=int, help="Optional expected source chunk count K")
 def decode_cmd(
@@ -205,9 +219,13 @@ def decode_cmd(
                 rs_nsym = meta.get("rs_nsym")
             expected_sha256 = meta.get("sha256_checksum")
     else:
-        reads, detected_k = _read_fasta(input_path)
+        reads, header_params = _read_fasta(input_path)
         if total_chunks is None:
-            total_chunks = detected_k
+            total_chunks = header_params.get("total_chunks")
+        if chunk_size is None:
+            chunk_size = header_params.get("chunk_size")
+        if rs_nsym is None:
+            rs_nsym = header_params.get("rs_nsym")
 
     if not reads:
         console.print("[red]Error: No DNA sequences found in input.[/red]")
@@ -281,7 +299,7 @@ def simulate_cmd(
     seed: int,
 ) -> None:
     """Simulate physical synthesis, PCR amplification, and sequencing channel degradation."""
-    raw_reads, detected_k = _read_fasta(input_path)
+    raw_reads, header_params = _read_fasta(input_path)
     if not raw_reads:
         console.print("[red]Error: Input FASTA is empty.[/red]")
         sys.exit(1)
@@ -303,11 +321,15 @@ def simulate_cmd(
     degraded_reads = sim.simulate(oligos)
     elapsed = time.perf_counter() - t0
 
-    # Carry the source chunk count K forward so `decode` can still find it.
-    k_suffix = f"_K_{detected_k}" if detected_k is not None else ""
+    # Carry K, chunk size and parity count forward so `decode` can still find them.
+    param_suffix = "".join(
+        f"_{key}_{header_params[name]}"
+        for key, name in _HEADER_PARAM_NAMES.items()
+        if name in header_params
+    )
     with open(output_path, "w", encoding="utf-8") as f:
         f.writelines(
-            f">read_{idx:05d}_noisy{k_suffix}\n{read_seq}\n"
+            f">read_{idx:05d}_noisy{param_suffix}\n{read_seq}\n"
             for idx, read_seq in enumerate(degraded_reads)
         )
 
