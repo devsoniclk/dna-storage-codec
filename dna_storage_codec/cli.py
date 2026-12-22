@@ -41,7 +41,7 @@ def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
     sequences = []
     current_seq = []
     params: dict[str, int] = {}
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -69,12 +69,12 @@ def _read_pool(path: str) -> tuple[list[str], dict]:
     ``encode -f json``; its ``metadata`` is returned. Anything else is FASTA, and
     the parameters found in its headers are returned instead.
     """
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:
         head = f.read(4096).lstrip()
     if not head.startswith("{"):
         return _read_fasta(path)
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             pool = json.load(f)
         reads = [item["sequence"] for item in pool.get("oligos", [])]
         if not all(isinstance(read, str) for read in reads):
