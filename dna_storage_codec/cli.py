@@ -296,10 +296,10 @@ def decode_cmd(
     help="Input pristine oligos (FASTA or JSON pool)",
 )
 @click.option("-o", "--output", "output_path", required=True, help="Output degraded reads destination (FASTA)")
-@click.option("--p-sub", default=0.005, show_default=True, type=float, help="Base substitution error rate")
-@click.option("--p-ins", default=0.001, show_default=True, type=float, help="Base insertion error rate")
-@click.option("--p-del", default=0.001, show_default=True, type=float, help="Base deletion error rate")
-@click.option("--p-drop", default=0.05, show_default=True, type=float, help="Oligo dropout / decay probability")
+@click.option("--p-sub", default=0.005, show_default=True, type=click.FloatRange(0.0, 1.0), help="Base substitution error rate")
+@click.option("--p-ins", default=0.001, show_default=True, type=click.FloatRange(0.0, 1.0), help="Base insertion error rate")
+@click.option("--p-del", default=0.001, show_default=True, type=click.FloatRange(0.0, 1.0), help="Base deletion error rate")
+@click.option("--p-drop", default=0.05, show_default=True, type=click.FloatRange(0.0, 1.0), help="Oligo dropout / decay probability")
 @click.option("--seed", default=42, show_default=True, type=int, help="PRNG seed")
 def simulate_cmd(
     input_path: str,
@@ -321,13 +321,17 @@ def simulate_cmd(
         for idx, seq in enumerate(raw_reads)
     ]
 
-    sim = NoisyChannelSimulator(
-        p_sub=p_sub,
-        p_ins=p_ins,
-        p_del=p_del,
-        p_drop=p_drop,
-        seed=seed,
-    )
+    try:
+        sim = NoisyChannelSimulator(
+            p_sub=p_sub,
+            p_ins=p_ins,
+            p_del=p_del,
+            p_drop=p_drop,
+            seed=seed,
+        )
+    except ValueError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        sys.exit(1)
 
     t0 = time.perf_counter()
     degraded_reads = sim.simulate(oligos)
