@@ -1,5 +1,6 @@
 """Bad options and missing files must produce a short error, not a traceback."""
 
+import gzip
 import os
 
 import pytest
@@ -91,3 +92,18 @@ def test_unwritable_output_is_reported_without_traceback(
     assert res.exit_code == 1
     assert isinstance(res.exception, SystemExit)
     assert "cannot write" in res.output
+
+
+@pytest.mark.parametrize("command", ["decode", "simulate", "validate"])
+def test_input_that_is_not_utf8_text_is_reported(tmp_path, command) -> None:
+    """A gzipped pool or the original binary file used to end in UnicodeDecodeError."""
+    path = tmp_path / "pool.fasta.gz"
+    path.write_bytes(gzip.compress(b">oligo_00000_seed_1_K_1\nACGTACGTACGT\n"))
+    args = [command, "-i", str(path)]
+    if command != "validate":
+        args += ["-o", str(tmp_path / "out")]
+    res = CliRunner().invoke(cli, args)
+    assert res.exit_code == 1, res.output
+    assert isinstance(res.exception, SystemExit)
+    assert "not a UTF-8 text" in res.output
+    assert not (tmp_path / "out").exists()
