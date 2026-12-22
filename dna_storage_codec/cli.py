@@ -30,6 +30,15 @@ _HEADER_PARAM_NAMES = {"K": "total_chunks", "C": "chunk_size", "R": "rs_nsym"}
 _HEADER_SHA256 = re.compile(r"_S_([0-9a-f]{64})(?![0-9a-f])")
 
 
+def _collect_header_params(header: str, params: dict) -> None:
+    """Add the codec parameters found in one FASTA or FASTQ header to ``params``."""
+    for key, value in _HEADER_PARAM.findall(header):
+        params.setdefault(_HEADER_PARAM_NAMES[key], int(value))
+    digest = _HEADER_SHA256.search(header)
+    if digest:
+        params.setdefault("sha256_checksum", digest.group(1))
+
+
 def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
     """Parse sequences and any codec parameters recorded in the FASTA headers.
 
@@ -46,11 +55,7 @@ def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
             if not line:
                 continue
             if line.startswith(">"):
-                for key, value in _HEADER_PARAM.findall(line):
-                    params.setdefault(_HEADER_PARAM_NAMES[key], int(value))
-                digest = _HEADER_SHA256.search(line)
-                if digest:
-                    params.setdefault("sha256_checksum", digest.group(1))
+                _collect_header_params(line, params)
                 if current_seq:
                     sequences.append("".join(current_seq))
                     current_seq = []
@@ -61,22 +66,71 @@ def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
     return sequences, params
 
 
+def _read_fastq(path: str) -> tuple[list[str], dict[str, int]]:
+    """Parse the reads of a FASTQ file, as sequencers write them.
+
+    Each record is an ``@`` header, the bases (possibly over several lines), a
+    ``+`` line and as many quality characters as there are bases. Quality lines
+    may themselves start with ``@`` or ``+``, so records are read by length rather
+    than by their first character. Raises ``ValueError`` for a malformed record.
+    """
+    sequences = []
+    params: dict[str, int] = {}
+    with open(path, "r", encoding="utf-8-sig") as f:
+        lines = enumerate((line.strip() for line in f), start=1)
+        for number, line in lines:
+            if not line:
+                continue
+            if not line.startswith("@"):
+                raise ValueError(f"line {number}: expected an '@' read header, got {line[:20]!r}")
+            header = line
+            _collect_header_params(header, params)
+            bases = []
+            for number, line in lines:
+                if line.startswith("+"):
+                    break
+                bases.append(line)
+            else:
+                raise ValueError(f"line {number}: read {header[:40]!r} has no '+' line")
+            seq = "".join(bases)
+            quality = 0
+            while quality < len(seq):
+                number, line = next(lines, (number, None))
+                if line is None:
+                    break
+                quality += len(line)
+            if quality != len(seq):
+                raise ValueError(
+                    f"line {number}: read {header[:40]!r} has {len(seq)} bases but "
+                    f"{quality} quality scores"
+                )
+            sequences.append(seq)
+    return sequences, params
+
+
 def _read_pool(path: str) -> tuple[list[str], dict]:
-    """Read sequences and encoding metadata from a JSON pool or a FASTA file.
+    """Read sequences and encoding metadata from a JSON pool, FASTQ or FASTA file.
 
     A file whose first non blank character is ``{`` is a JSON pool written by
-    ``encode -f json``; its ``metadata`` is returned. Anything else is FASTA, and
-    the parameters found in its headers are returned instead.
+    ``encode -f json``; its ``metadata`` is returned. One starting with ``@`` is
+    FASTQ, as sequencers write reads. Anything else is FASTA. For FASTQ and FASTA
+    the parameters found in the headers are returned instead.
     """
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
             head = f.read(4096).lstrip()
+        if head.startswith("@"):
+            try:
+                return _read_fastq(path)
+            except ValueError as e:
+                console.print(f"[bold red]Error:[/bold red] {path} is not a valid FASTQ file: {e}")
+                sys.exit(1)
         if not head.startswith("{"):
             return _read_fasta(path)
     except UnicodeDecodeError:
         # For example a gzipped pool, or the binary file that was encoded.
         console.print(
-            f"[bold red]Error:[/bold red] {path} is not a UTF-8 text FASTA file or JSON pool"
+            f"[bold red]Error:[/bold red] {path} is not a UTF-8 text FASTA, FASTQ or JSON file"
         )
         sys.exit(1)
     try:
@@ -248,7 +302,7 @@ def encode_cmd(
 @click.option(
     "-i", "--input", "input_path", required=True,
     type=click.Path(exists=True, dir_okay=False),
-    help="Input reads path (FASTA or JSON)",
+    help="Input reads path (FASTA, FASTQ or JSON pool)",
 )
 @click.option("-o", "--output", "output_path", required=True, help="Decoded binary file destination")
 @click.option(
@@ -324,7 +378,7 @@ def decode_cmd(
 @click.option(
     "-i", "--input", "input_path", required=True,
     type=click.Path(exists=True, dir_okay=False),
-    help="Input pristine oligos (FASTA or JSON pool)",
+    help="Input pristine oligos (FASTA, FASTQ or JSON pool)",
 )
 @click.option("-o", "--output", "output_path", required=True, help="Output degraded reads destination (FASTA)")
 @click.option("--p-sub", default=0.005, show_default=True, type=click.FloatRange(0.0, 1.0), help="Base substitution error rate")
@@ -402,7 +456,7 @@ def simulate_cmd(
 @click.option(
     "-i", "--input", "input_path", default=None,
     type=click.Path(exists=True, dir_okay=False),
-    help="FASTA file or JSON pool of sequences to audit",
+    help="FASTA, FASTQ or JSON pool of sequences to audit",
 )
 @click.option("-s", "--sequence", default=None, help="Single DNA sequence string to audit")
 @click.option("--max-homopolymer", default=3, show_default=True, type=int, help="Max homopolymer length")
