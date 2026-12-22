@@ -44,3 +44,9 @@ def test_validate_fails_when_input_has_no_sequences(tmp_path, content) -> None:
         res = CliRunner().invoke(cli, ["validate", *extra, "-i", str(path)])
         assert res.exit_code == 1, res.output
         assert "No DNA sequences found" in res.output
+
+
+def test_validate_strict_fails_on_non_nucleotide_characters() -> None:
+    res = CliRunner().invoke(cli, ["validate", "--strict", "-s", "ACGTGCATXCGATGCAJCGTAGC"])
+    assert res.exit_code == 1
+    assert "Non-nucleotide characters: 'J', 'X'" in res.output
