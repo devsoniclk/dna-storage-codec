@@ -23,16 +23,19 @@ from dna_storage_codec.oligo import Oligo
 console = Console()
 
 
-# Header fields written by encode: source chunk count, chunk size and parity count.
+# Header fields written by encode: source chunk count, chunk size and parity count,
+# then the SHA-256 digest of the payload.
 _HEADER_PARAM = re.compile(r"_([KCR])_(\d+)")
 _HEADER_PARAM_NAMES = {"K": "total_chunks", "C": "chunk_size", "R": "rs_nsym"}
+_HEADER_SHA256 = re.compile(r"_S_([0-9a-f]{64})(?![0-9a-f])")
 
 
 def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
     """Parse sequences and any codec parameters recorded in the FASTA headers.
 
-    The returned dict holds ``total_chunks``, ``chunk_size`` and ``rs_nsym`` for
-    each one found in a header (the first header that carries it wins).
+    The returned dict holds ``total_chunks``, ``chunk_size``, ``rs_nsym`` and
+    ``sha256_checksum`` for each one found in a header (the first header that
+    carries it wins).
     """
     sequences = []
     current_seq = []
@@ -45,6 +48,9 @@ def _read_fasta(path: str) -> tuple[list[str], dict[str, int]]:
             if line.startswith(">"):
                 for key, value in _HEADER_PARAM.findall(line):
                     params.setdefault(_HEADER_PARAM_NAMES[key], int(value))
+                digest = _HEADER_SHA256.search(line)
+                if digest:
+                    params.setdefault("sha256_checksum", digest.group(1))
                 if current_seq:
                     sequences.append("".join(current_seq))
                     current_seq = []
@@ -80,10 +86,15 @@ def _read_pool(path: str) -> tuple[list[str], dict]:
 
 
 def _write_fasta(
-    oligos: list[Oligo], path: str, total_chunks: int, chunk_size: int, rs_nsym: int
+    oligos: list[Oligo],
+    path: str,
+    total_chunks: int,
+    chunk_size: int,
+    rs_nsym: int,
+    sha256_checksum: str,
 ) -> None:
     """Write oligos to a FASTA file whose headers record the codec parameters."""
-    header_params = fasta_header_params(total_chunks, chunk_size, rs_nsym)
+    header_params = fasta_header_params(total_chunks, chunk_size, rs_nsym, sha256_checksum)
     with open(path, "w", encoding="utf-8") as f:
         for idx, oligo in enumerate(oligos):
             f.write(f">oligo_{idx:05d}_seed_{oligo.seed}{header_params}\n")
@@ -158,6 +169,7 @@ def encode_cmd(
             total_chunks=metadata.total_chunks,
             chunk_size=metadata.chunk_size,
             rs_nsym=metadata.rs_nsym,
+            sha256_checksum=metadata.sha256_checksum,
         )
     else:
         json_data = {
@@ -279,7 +291,7 @@ def decode_cmd(
     table.add_row("Decoding Latency", f"{elapsed * 1000:.1f} ms")
     table.add_row(
         "SHA-256 Checksum",
-        "matches encoding metadata" if expected_sha256 else "not available (FASTA input)",
+        "matches encoding metadata" if expected_sha256 else "not recorded in the input",
     )
 
     console.print(table)
@@ -337,12 +349,15 @@ def simulate_cmd(
     degraded_reads = sim.simulate(oligos)
     elapsed = time.perf_counter() - t0
 
-    # Carry K, chunk size and parity count forward so `decode` can still find them.
+    # Carry K, chunk size, parity count and checksum forward so `decode` can still
+    # find them.
     param_suffix = "".join(
         f"_{key}_{header_params[name]}"
         for key, name in _HEADER_PARAM_NAMES.items()
         if name in header_params
     )
+    if "sha256_checksum" in header_params:
+        param_suffix += f"_S_{header_params['sha256_checksum']}"
     with open(output_path, "w", encoding="utf-8") as f:
         f.writelines(
             f">read_{idx:05d}_noisy{param_suffix}\n{read_seq}\n"

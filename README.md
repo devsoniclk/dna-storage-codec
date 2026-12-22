@@ -125,7 +125,7 @@ dna-codec decode -i sequenced_reads.fasta -o recovered_document.pdf
 dna-codec benchmark --sizes 128,512,2048 --redundancy 1.4
 ```
 
-Encoded pools record what decoding needs: FASTA headers end with `_K_<chunks>_C_<chunk size>_R_<parity bytes>` (for example `>oligo_00000_seed_1_K_17_C_32_R_4`), `simulate` copies these fields into the read headers, and JSON pools keep them in `metadata`. `decode` reads them, so a pool encoded with a non default `--chunk-size` or `--rs-nsym` decodes without repeating those options. Options passed on the command line take precedence. `decode`, `simulate` and `validate` accept either a FASTA file or a JSON pool written by `encode -f json`, recognised by its content rather than its file extension.
+Encoded pools record what decoding needs: FASTA headers end with `_K_<chunks>_C_<chunk size>_R_<parity bytes>_S_<SHA-256 of the input>` (for example `>oligo_00000_seed_1_K_17_C_32_R_4_S_9f86d0...`, with all 64 hex digits), `simulate` copies these fields into the read headers, and JSON pools keep them in `metadata`. `decode` reads them, so a pool encoded with a non default `--chunk-size` or `--rs-nsym` decodes without repeating those options, and it refuses to write output whose SHA-256 does not match. Options passed on the command line take precedence. `decode`, `simulate` and `validate` accept either a FASTA file or a JSON pool written by `encode -f json`, recognised by its content rather than its file extension.
 
 By default `validate` exits with status 0 and only reports violations. Add `--strict` to exit with status 1 when any sequence fails a constraint, for example to gate a pool in a script or CI job before ordering synthesis.
 
