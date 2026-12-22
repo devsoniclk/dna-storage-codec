@@ -50,3 +50,21 @@ def test_validate_strict_fails_on_non_nucleotide_characters() -> None:
     res = CliRunner().invoke(cli, ["validate", "--strict", "-s", "ACGTGCATXCGATGCAJCGTAGC"])
     assert res.exit_code == 1
     assert "Non-nucleotide characters: 'J', 'X'" in res.output
+
+
+@pytest.mark.parametrize(
+    ("extra", "option"),
+    [
+        (["--min-gc", "70", "--max-gc", "30"], "--min-gc"),
+        (["--min-gc", "nan"], "--min-gc"),
+        (["--max-gc", "120"], "--max-gc"),
+        (["--max-homopolymer", "0"], "--max-homopolymer"),
+    ],
+)
+def test_validate_rejects_constraints_no_sequence_can_meet(extra, option) -> None:
+    """Swapped or impossible bounds used to fail every oligo, and a NaN bound passed
+    every one, instead of pointing at the mistyped option."""
+    res = CliRunner().invoke(cli, ["validate", "--strict", "-s", COMPLIANT, *extra])
+    assert res.exit_code == 2, res.output
+    assert option in res.output
+    assert "Pass Rate" not in res.output

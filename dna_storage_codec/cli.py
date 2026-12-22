@@ -422,6 +422,24 @@ def validate_cmd(
     strict: bool,
 ) -> None:
     """Audit oligonucleotides against physical synthesis constraints."""
+    # The same limits the codec enforces: bounds that no sequence can meet would
+    # fail every oligo, and a NaN bound would pass every one.
+    if max_homopolymer < 1:
+        raise click.BadParameter(
+            f"must be at least 1, got {max_homopolymer}", param_hint="'--max-homopolymer'"
+        )
+    if not 0.0 <= min_gc <= 100.0:
+        raise click.BadParameter(
+            f"must be a percentage from 0 to 100, got {min_gc}", param_hint="'--min-gc'"
+        )
+    if not 0.0 <= max_gc <= 100.0:
+        raise click.BadParameter(
+            f"must be a percentage from 0 to 100, got {max_gc}", param_hint="'--max-gc'"
+        )
+    if min_gc > max_gc:
+        raise click.BadParameter(
+            f"{min_gc} is above --max-gc {max_gc}", param_hint="'--min-gc'"
+        )
     seqs: list[str] = []
     if sequence:
         seqs.append(sequence.strip())
