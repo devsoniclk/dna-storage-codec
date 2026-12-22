@@ -64,7 +64,11 @@ def cli() -> None:
 
 
 @cli.command("encode")
-@click.option("-i", "--input", "input_path", required=True, help="Input data file path (or '-' for stdin)")
+@click.option(
+    "-i", "--input", "input_path", required=True,
+    type=click.Path(exists=True, dir_okay=False, allow_dash=True),
+    help="Input data file path (or '-' for stdin)",
+)
 @click.option("-o", "--output", "output_path", required=True, help="Output destination (FASTA or JSON)")
 @click.option("-f", "--format", "output_format", type=click.Choice(["fasta", "json"]), default="fasta", help="Output file format")
 @click.option("-c", "--chunk-size", default=32, show_default=True, type=int, help="Payload chunk size in bytes")
@@ -95,16 +99,19 @@ def encode_cmd(
         console.print("[red]Error: Input data is empty.[/red]")
         sys.exit(1)
 
-    codec = DNAStorageCodec(
-        chunk_size=chunk_size,
-        rs_nsym=rs_nsym,
-        max_homopolymer=max_homopolymer,
-        min_gc=min_gc,
-        max_gc=max_gc,
-    )
-
     t0 = time.perf_counter()
-    oligos, metadata = codec.encode(data, redundancy=redundancy)
+    try:
+        codec = DNAStorageCodec(
+            chunk_size=chunk_size,
+            rs_nsym=rs_nsym,
+            max_homopolymer=max_homopolymer,
+            min_gc=min_gc,
+            max_gc=max_gc,
+        )
+        oligos, metadata = codec.encode(data, redundancy=redundancy)
+    except ValueError as e:
+        console.print(f"[bold red]Encoding failed:[/bold red] {e}")
+        sys.exit(1)
     elapsed = time.perf_counter() - t0
 
     # Calculate physical density metrics
@@ -161,7 +168,11 @@ def encode_cmd(
 
 
 @cli.command("decode")
-@click.option("-i", "--input", "input_path", required=True, help="Input reads path (FASTA or JSON)")
+@click.option(
+    "-i", "--input", "input_path", required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Input reads path (FASTA or JSON)",
+)
 @click.option("-o", "--output", "output_path", required=True, help="Decoded binary file destination")
 @click.option(
     "-c", "--chunk-size", default=None, type=int,
@@ -206,14 +217,13 @@ def decode_cmd(
         chunk_size = 32
     if rs_nsym is None:
         rs_nsym = 4
-    codec = DNAStorageCodec(chunk_size=chunk_size, rs_nsym=rs_nsym)
-
     t0 = time.perf_counter()
     try:
+        codec = DNAStorageCodec(chunk_size=chunk_size, rs_nsym=rs_nsym)
         recovered = codec.decode(reads, total_chunks=total_chunks)
         elapsed = time.perf_counter() - t0
     except ValueError as e:
-        console.print(f"[bold red]Decoding failed:[/bold red] {e}")
+        console.print(f"[bold red]Error:[/bold red] {e}")
         sys.exit(1)
 
     if expected_sha256 is not None:
@@ -250,7 +260,11 @@ def decode_cmd(
 
 
 @cli.command("simulate")
-@click.option("-i", "--input", "input_path", required=True, help="Input pristine oligos (FASTA)")
+@click.option(
+    "-i", "--input", "input_path", required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Input pristine oligos (FASTA)",
+)
 @click.option("-o", "--output", "output_path", required=True, help="Output degraded reads destination (FASTA)")
 @click.option("--p-sub", default=0.005, show_default=True, type=float, help="Base substitution error rate")
 @click.option("--p-ins", default=0.001, show_default=True, type=float, help="Base insertion error rate")
@@ -313,7 +327,11 @@ def simulate_cmd(
 
 
 @cli.command("validate")
-@click.option("-i", "--input", "input_path", default=None, help="FASTA file of sequences to audit")
+@click.option(
+    "-i", "--input", "input_path", default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="FASTA file of sequences to audit",
+)
 @click.option("-s", "--sequence", default=None, help="Single DNA sequence string to audit")
 @click.option("--max-homopolymer", default=3, show_default=True, type=int, help="Max homopolymer length")
 @click.option("--min-gc", default=40.0, show_default=True, type=float, help="Min GC percentage")
@@ -376,7 +394,15 @@ def validate_cmd(
 @click.option("--redundancy", default=1.35, show_default=True, type=float, help="Fountain redundancy")
 def benchmark_cmd(sizes: str, redundancy: float) -> None:
     """Benchmark end-to-end codec throughput, density, and noisy channel recovery."""
-    size_list = [int(s.strip()) for s in sizes.split(",") if s.strip()]
+    try:
+        size_list = [int(s.strip()) for s in sizes.split(",") if s.strip()]
+    except ValueError:
+        size_list = []
+    if not size_list or any(size < 0 for size in size_list):
+        raise click.BadParameter(
+            f"expected comma-separated byte counts such as 128,512, got {sizes!r}",
+            param_hint="'--sizes'",
+        )
 
     table = Table(title="DNA Storage Codec Synthetic Benchmark", border_style="cyan")
     table.add_column("Size (Bytes)", justify="right")
