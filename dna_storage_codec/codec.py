@@ -17,9 +17,18 @@ from dna_storage_codec.fountain import FountainDecoder, FountainEncoder
 from dna_storage_codec.oligo import Oligo, assemble_oligo, disassemble_read
 
 
-def fasta_header_params(total_chunks: int, chunk_size: int, rs_nsym: int) -> str:
-    """Header suffix recording what decoding needs: K, chunk size and parity count."""
-    return f"_K_{total_chunks}_C_{chunk_size}_R_{rs_nsym}"
+def fasta_header_params(
+    total_chunks: int, chunk_size: int, rs_nsym: int, sha256_checksum: str | None = None
+) -> str:
+    """Header suffix recording what decoding needs: K, chunk size and parity count.
+
+    With ``sha256_checksum`` it also records the payload digest, so a decoder can
+    tell a corrupted recovery from a good one.
+    """
+    params = f"_K_{total_chunks}_C_{chunk_size}_R_{rs_nsym}"
+    if sha256_checksum is not None:
+        params += f"_S_{sha256_checksum}"
+    return params
 
 
 class CodecMetadata(BaseModel):
@@ -53,7 +62,10 @@ class EncodedPool:
         lines = []
         for idx, oligo in enumerate(self.oligos):
             params = fasta_header_params(
-                self.metadata.total_chunks, self.metadata.chunk_size, self.metadata.rs_nsym
+                self.metadata.total_chunks,
+                self.metadata.chunk_size,
+                self.metadata.rs_nsym,
+                self.metadata.sha256_checksum,
             )
             lines.append(f">oligo_{idx:05d}_seed_{oligo.seed}{params}")
             lines.append(oligo.sequence)
