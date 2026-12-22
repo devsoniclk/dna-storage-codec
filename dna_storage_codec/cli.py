@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -438,6 +439,10 @@ def benchmark_cmd(sizes: str, redundancy: float) -> None:
         raise click.BadParameter(
             f"expected comma-separated byte counts such as 128,512, got {sizes!r}",
             param_hint="'--sizes'",
+        )
+    if not (math.isfinite(redundancy) and redundancy >= 1.0):
+        raise click.BadParameter(
+            f"must be a finite number >= 1, got {redundancy}", param_hint="'--redundancy'"
         )
 
     table = Table(title="DNA Storage Codec Synthetic Benchmark", border_style="cyan")

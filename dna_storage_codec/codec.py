@@ -67,6 +67,7 @@ class DNAStorageCodec:
     # Reed-Solomon codeword over GF(2^8) can be at most 255 bytes long.
     SEED_HEADER_BYTES = 4
     MAX_RS_CODEWORD_BYTES = 255
+    MAX_SEED = 2 ** (8 * SEED_HEADER_BYTES) - 1
 
     def __init__(
         self,
@@ -121,7 +122,20 @@ class DNAStorageCodec:
         Raises ``ValueError`` if ``max_consecutive_rejections`` candidate droplets in a
         row fail the biochemical screen, which means the constraints (together with
         the primers) are effectively unsatisfiable and encoding would never finish.
+        Also raises ``ValueError`` for a ``redundancy`` that is not a finite number
+        of at least 1, or when the seeds would leave the 32-bit seed header.
         """
+        if not (math.isfinite(redundancy) and redundancy >= 1.0):
+            raise ValueError(f"redundancy must be a finite number >= 1, got {redundancy}")
+        if not 0 <= start_seed <= self.MAX_SEED:
+            raise ValueError(
+                f"start_seed must be between 0 and {self.MAX_SEED} to fit the "
+                f"{self.SEED_HEADER_BYTES}-byte seed header, got {start_seed}"
+            )
+        if max_consecutive_rejections < 1:
+            raise ValueError(
+                f"max_consecutive_rejections must be at least 1, got {max_consecutive_rejections}"
+            )
         data_len = len(data)
         checksum = hashlib.sha256(data).hexdigest()
 
@@ -153,6 +167,11 @@ class DNAStorageCodec:
 
         # Screen droplets against biochemical constraints and ensure pool completeness
         while len(oligos) < target_oligos or not verification_decoder.is_complete:
+            if current_seed > self.MAX_SEED:
+                raise ValueError(
+                    f"Ran out of seeds: every seed from {start_seed} to {self.MAX_SEED} was "
+                    f"used before the pool could decode; use a lower start_seed"
+                )
             tested_seeds += 1
             droplet = encoder.generate_droplet(current_seed)
             current_seed += 1
