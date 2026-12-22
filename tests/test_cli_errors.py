@@ -71,3 +71,23 @@ def test_benchmark_rejects_bad_sizes(sizes) -> None:
     assert res.exit_code == 2
     assert isinstance(res.exception, SystemExit)
     assert "--sizes" in res.output
+
+
+@pytest.mark.parametrize("command", ["encode", "decode", "simulate"])
+@pytest.mark.parametrize("target", ["missing_dir/out", "a_directory"])
+def test_unwritable_output_is_reported_without_traceback(
+    data_file, tmp_path, command, target
+) -> None:
+    (tmp_path / "a_directory").mkdir()
+    pool = str(tmp_path / "pool.fasta")
+    if command == "encode":
+        source = data_file
+    else:
+        res_enc = CliRunner().invoke(cli, ["encode", "-i", data_file, "-o", pool])
+        assert res_enc.exit_code == 0, res_enc.output
+        source = pool
+    out = str(tmp_path / target)
+    res = CliRunner().invoke(cli, [command, "-i", source, "-o", out])
+    assert res.exit_code == 1
+    assert isinstance(res.exception, SystemExit)
+    assert "cannot write" in res.output
